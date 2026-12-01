@@ -1,10 +1,16 @@
 from __future__ import annotations
 
+import importlib.util
+import json
 import os
+import shutil
 import subprocess
 import sys
 import textwrap
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -1031,6 +1037,182 @@ def test_windows_build_is_bound_to_validated_inno_setup_7_0_2() -> None:
         assert '"EINVOICE_INNO_SETUP_COMPILER=$compiler"' in workflow
         assert "Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append" in workflow
         assert "-InnoSetupCompiler $env:EINVOICE_INNO_SETUP_COMPILER" in workflow
+
+
+# The installer script refuses to run outside Windows. The harness therefore loads only its two download
+# functions from the parsed script and replaces the network request and the pause by recording stand-ins.
+_INNO_DOWNLOAD_PLANS = ("618,ok", "network,503,429,ok", "618", "404", "403")
+_INNO_DOWNLOAD_HARNESS = r"""
+param(
+    [Parameter(Mandatory = $true)][string]$ScriptPath,
+    [Parameter(Mandatory = $true)][string]$Plans,
+    [Parameter(Mandatory = $true)][string]$Target
+)
+$ErrorActionPreference = "Stop"
+Set-StrictMode -Version Latest
+
+$Ast = [System.Management.Automation.Language.Parser]::ParseFile($ScriptPath, [ref]$null, [ref]$null)
+$Functions = $Ast.FindAll(
+    { param($Node) $Node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)
+foreach ($Name in @("Test-TransientDownloadFailure", "Save-WebFile")) {
+    $Definition = @($Functions | Where-Object { $_.Name -eq $Name })
+    if ($Definition.Count -ne 1) {
+        throw "Function $Name is missing in $ScriptPath."
+    }
+    . ([scriptblock]::Create($Definition[0].Extent.Text))
+}
+
+function Invoke-WebRequest {
+    param([string]$Uri, [string]$OutFile)
+    $Step = $script:Steps[[Math]::Min($script:Calls, $script:Steps.Count - 1)]
+    $script:Calls++
+    if ($Step -eq "ok") {
+        [System.IO.File]::WriteAllText($OutFile, "payload from $Uri")
+        return
+    }
+    # A failed transfer may leave a partial file behind.
+    [System.IO.File]::WriteAllText($OutFile, "partial")
+    if ($Step -eq "network") {
+        throw [System.Net.Http.HttpRequestException]::new("Connection reset by peer")
+    }
+    $Response = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode][int]$Step)
+    throw [Microsoft.PowerShell.Commands.HttpResponseException]::new(
+        "Response status code does not indicate success: $Step.", $Response)
+}
+
+function Start-Sleep {
+    param([double]$Seconds)
+    $script:Pauses += $Seconds
+}
+
+$Results = [ordered]@{}
+foreach ($Plan in $Plans.Split(";")) {
+    $script:Steps = @($Plan.Split(","))
+    $script:Calls = 0
+    $script:Pauses = @()
+    Remove-Item -LiteralPath $Target -Force -ErrorAction SilentlyContinue
+    $Result = [ordered]@{ outcome = "ok"; message = ""; output = 0; warnings = @() }
+    try {
+        $Streams = @(Save-WebFile -Uri "https://example.test/tool.exe" -OutFile $Target 3>&1)
+        $Result.output = @($Streams | Where-Object { $_ -isnot [System.Management.Automation.WarningRecord] }).Count
+        $Result.warnings = @(
+            $Streams |
+                Where-Object { $_ -is [System.Management.Automation.WarningRecord] } |
+                ForEach-Object { $_.Message })
+    } catch {
+        $Result.outcome = "failed"
+        $Result.message = $_.Exception.Message
+    }
+    $Result.calls = $script:Calls
+    $Result.pauses = @($script:Pauses)
+    $Result.content = if (Test-Path -LiteralPath $Target -PathType Leaf) {
+        [System.IO.File]::ReadAllText($Target)
+    } else {
+        $null
+    }
+    $Results[$Plan] = $Result
+}
+$Results | ConvertTo-Json -Depth 5 -Compress
+"""
+
+
+@pytest.fixture(scope="module")
+def inno_downloads(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, Any]]:
+    """Run every download plan once against the real functions of ``install_inno_setup.ps1``."""
+
+    if shutil.which("pwsh") is None:
+        pytest.skip("Die Download-Funktionen des Inno-Setup-Skripts benötigen PowerShell 7.")
+    workspace = tmp_path_factory.mktemp("inno-download")
+    harness = workspace / "harness.ps1"
+    harness.write_text(_INNO_DOWNLOAD_HARNESS, encoding="utf-8")
+    completed = subprocess.run(
+        [
+            "pwsh",
+            "-NoLogo",
+            "-NoProfile",
+            "-File",
+            str(harness),
+            "-ScriptPath",
+            str(PROJECT_ROOT / "scripts/install_inno_setup.ps1"),
+            "-Plans",
+            ";".join(_INNO_DOWNLOAD_PLANS),
+            "-Target",
+            str(workspace / "tool.exe"),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    results: dict[str, dict[str, Any]] = json.loads(completed.stdout.strip().splitlines()[-1])
+    return results
+
+
+def test_inno_setup_download_repeats_a_refused_release_asset(inno_downloads: dict[str, dict[str, Any]]) -> None:
+    # Same failure as in CI run 46647709425, where GitHub refused a release asset with "618 jwt:expired".
+    result = inno_downloads["618,ok"]
+
+    assert result["outcome"] == "ok"
+    assert result["calls"] == 2
+    assert result["pauses"] == [2]
+    assert result["content"] == "payload from https://example.test/tool.exe"
+    assert len(result["warnings"]) == 1 and "618" in result["warnings"][0]
+    # Callers capture the script output as the compiler path; the download must not add to it.
+    assert result["output"] == 0
+
+
+def test_inno_setup_download_discards_partial_files_between_attempts(
+    inno_downloads: dict[str, dict[str, Any]],
+) -> None:
+    result = inno_downloads["network,503,429,ok"]
+
+    assert result["outcome"] == "ok"
+    assert result["calls"] == 4
+    assert result["pauses"] == [2, 5, 15]
+    assert result["content"] == "payload from https://example.test/tool.exe"
+    assert result["output"] == 0
+
+
+def test_inno_setup_download_gives_up_after_the_same_pauses_as_the_component_downloads(
+    inno_downloads: dict[str, dict[str, Any]],
+) -> None:
+    result = inno_downloads["618"]
+    specification = importlib.util.spec_from_file_location(
+        "kosit_components_for_inno_parity", PROJECT_ROOT / "scripts" / "kosit_components.py"
+    )
+    assert specification and specification.loader
+    components = importlib.util.module_from_spec(specification)
+    sys.modules[specification.name] = components
+    specification.loader.exec_module(components)
+
+    assert result["outcome"] == "failed"
+    assert result["pauses"] == list(components.DOWNLOAD_RETRY_DELAYS_SECONDS)
+    assert result["calls"] == len(result["pauses"]) + 1
+    assert "nach 4 Versuchen" in result["message"]
+    assert "https://example.test/tool.exe" in result["message"] and "618" in result["message"]
+    assert result["content"] is None
+
+
+@pytest.mark.parametrize("status", ["404", "403"])
+def test_inno_setup_download_does_not_repeat_a_definite_client_error(
+    inno_downloads: dict[str, dict[str, Any]], status: str
+) -> None:
+    result = inno_downloads[status]
+
+    assert result["outcome"] == "failed"
+    assert result["calls"] == 1
+    assert result["pauses"] == []
+    assert status in result["message"] and "Versuchen" not in result["message"]
+    assert result["content"] is None
+
+
+def test_inno_setup_installer_is_downloaded_only_through_the_repeating_function() -> None:
+    install_script = _read("scripts/install_inno_setup.ps1")
+
+    assert "Save-WebFile -Uri $InstallerUrl -OutFile $InstallerPath" in install_script
+    assert install_script.count("Invoke-WebRequest") == 1
+    assert "Invoke-WebRequest -Uri $Uri -OutFile $OutFile" in install_script
 
 
 def test_offline_profile_inventory_is_read_only_bounded_and_version_pinned() -> None:

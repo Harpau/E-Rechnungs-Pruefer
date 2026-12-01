@@ -50,6 +50,50 @@ function Assert-CompilerHash {
     }
 }
 
+function Test-TransientDownloadFailure([System.Management.Automation.ErrorRecord]$Failure) {
+    # Same rule as scripts/kosit_components.py: only an unambiguous client error such as 403 or 404 is
+    # final. Timeouts, connection failures, server errors and non-standard status codes such as GitHub's
+    # "618 jwt:expired" for a release asset are worth a bounded repetition.
+    $Response = $Failure.Exception.PSObject.Properties["Response"]
+    if ($null -eq $Response -or $null -eq $Response.Value) {
+        return $true
+    }
+    $Status = [int]$Response.Value.StatusCode
+    return ($Status -ge 500) -or ($Status -in @(408, 425, 429))
+}
+
+function Save-WebFile {
+    param(
+        [Parameter(Mandatory = $true)][string]$Uri,
+        [Parameter(Mandatory = $true)][string]$OutFile,
+        # Pauses before the second, third and fourth attempt.
+        [int[]]$RetryDelaysSeconds = @(2, 5, 15)
+    )
+
+    # Callers capture the output of this script as the compiler path, so nothing here may reach the
+    # success stream. The caller still verifies the SHA-256 of the downloaded file.
+    $Attempts = $RetryDelaysSeconds.Count + 1
+    for ($Attempt = 1; $Attempt -le $Attempts; $Attempt++) {
+        try {
+            Invoke-WebRequest -Uri $Uri -OutFile $OutFile
+            return
+        } catch {
+            $Failure = $_
+            Remove-Item -LiteralPath $OutFile -Force -ErrorAction SilentlyContinue
+            if ($Attempt -eq $Attempts -or -not (Test-TransientDownloadFailure $Failure)) {
+                $Tried = if ($Attempt -gt 1) { " nach $Attempt Versuchen" } else { "" }
+                throw "Download fehlgeschlagen${Tried}: ${Uri}: $($Failure.Exception.Message)"
+            }
+            $Pause = $RetryDelaysSeconds[$Attempt - 1]
+            Write-Warning (
+                "Download-Versuch $Attempt von $Attempts fehlgeschlagen ($($Failure.Exception.Message)); " +
+                "neuer Versuch in $Pause Sekunden: $Uri"
+            )
+            Start-Sleep -Seconds $Pause
+        }
+    }
+}
+
 if (Test-Path -LiteralPath $CompilerPath -PathType Leaf) {
     Assert-CompilerHash
     Write-Host "Festgeschriebener Inno-Setup-Compiler bereits vorhanden: $CompilerPath"
@@ -74,7 +118,7 @@ if (Test-Path -LiteralPath $InstallerPath -PathType Leaf) {
     }
 }
 if (-not (Test-Path -LiteralPath $InstallerPath -PathType Leaf)) {
-    Invoke-WebRequest -Uri $InstallerUrl -OutFile $InstallerPath
+    Save-WebFile -Uri $InstallerUrl -OutFile $InstallerPath
 }
 $ActualInstallerSha256 = Get-Sha256 $InstallerPath
 if ($ActualInstallerSha256 -ne $ExpectedInstallerSha256) {

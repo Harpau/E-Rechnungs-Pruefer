@@ -4,6 +4,30 @@ Alle wesentlichen Änderungen werden in diesem Dokument festgehalten. Das Projek
 
 ## Unveröffentlicht
 
+### Offizielle Prüfkomponenten (KoSIT)
+
+- `scripts/install_kosit.py` und `scripts/prepare_windows_components.py` wiederholen einen fehlgeschlagenen
+  Download einer gesperrten Komponente bis zu drei Mal nach Pausen von 2, 5 und 15 Sekunden und melden jede
+  Wiederholung auf der Fehlerausgabe. Wiederholt wird nur, was vorübergehend sein kann: Zeitüberschreitungen,
+  Verbindungs- und Protokollfehler, die HTTP-Statuscodes 408, 425 und 429 sowie alle Statuscodes ab 500. Dazu
+  zählt der nicht standardisierte Status `618 jwt:expired`, mit dem GitHub den Abruf eines Release-Assets ablehnt,
+  wenn es das Token der signierten Weiterleitung als abgelaufen ansieht; daran war ein CI-Lauf beim Laden der
+  XRechnung-Konfiguration gescheitert. Eindeutige Clientfehler wie 403 oder 404 und eine abweichende Größe oder
+  SHA-256-Prüfsumme beenden den Lauf weiterhin sofort. Die Bindung jeder Datei an ihre Prüfsumme und der
+  Austausch erst nach vollständiger Verifikation bleiben unverändert.
+- Die Windows-Vorbereitung lädt Java-Laufzeit, Validator und XRechnung-Konfiguration über dieselbe
+  Download-Funktion in `scripts/kosit_components.py` wie die Factur-X-EXTENDED-Artefakte. Ein endgültig
+  gescheiterter Download nennt jetzt die vollständige URL und die Zahl der Versuche.
+
+### Windows-Build
+
+- `scripts/install_inno_setup.ps1` wiederholt den Download des festgeschriebenen Inno-Setup-Installers nach
+  derselben Regel wie die Komponenten-Downloads: bis zu drei Mal nach 2, 5 und 15 Sekunden bei
+  Zeitüberschreitungen, Verbindungsfehlern, HTTP 408, 425, 429 und jedem Status ab 500. Eindeutige Clientfehler
+  wie 403 oder 404 und eine abweichende SHA-256-Prüfsumme beenden den Lauf weiterhin sofort. Das Skript lädt den
+  Installer in CI- und Release-Läufen bei jedem Windows-Build von GitHub Releases; bisher brach ein einzelner
+  abgelehnter Abruf den Build ab.
+
 ## 2.2.1 – 2026-11-16
 
 ### Umstellung auf pypdf 7 (Quell-, Container- und Windows-Installationen)

@@ -15,9 +15,12 @@ Two component kinds exist in the lock files (``schema_version`` 2):
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import re
 import shutil
+import sys
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -32,6 +35,9 @@ FACTURX_EXTENDED_REPORT_TARGET = PurePosixPath("resources/report/default-report.
 FACTURX_EXTENDED_SCENARIOS_TARGET = PurePosixPath("scenarios.xml")
 SOURCE_NOTE_NAME = "SOURCE.txt"
 DOWNLOAD_TIMEOUT_SECONDS = 180
+# Pauses before the second, third and fourth attempt of one download.
+DOWNLOAD_RETRY_DELAYS_SECONDS: tuple[float, ...] = (2.0, 5.0, 15.0)
+_RETRYABLE_CLIENT_ERRORS = frozenset({408, 425, 429})
 
 _COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 _RAW_BASE_URL_RE = re.compile(r"^https://raw\.githubusercontent\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/([0-9a-f]{40})/$")
@@ -166,19 +172,60 @@ def load_lock(path: Path, *, required: tuple[str, ...]) -> dict[str, Any]:
     return payload
 
 
+def _may_succeed_on_retry(exc: Exception) -> bool:
+    """Tell whether repeating a failed download request can help.
+
+    Only an unambiguous client error such as 403 or 404 is final. Timeouts,
+    connection failures, protocol errors, server errors and non-standard
+    status codes are worth a bounded repetition. The last group includes
+    ``618 jwt:expired``: github.com redirects a release asset to a signed URL
+    whose token is valid for a limited time and reuses that redirect for
+    several requests; the asset host answers with 618 when it considers the
+    token expired although the asset exists.
+    """
+
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code >= 500 or exc.code in _RETRYABLE_CLIENT_ERRORS
+    return True
+
+
 def download(url: str, target: Path, *, user_agent: str) -> None:
-    """Download ``url`` to ``target`` via HTTPS without any redirect to other schemes."""
+    """Download ``url`` to ``target`` via HTTPS without any redirect to other schemes.
+
+    A failure that can be temporary is repeated after the pauses in
+    ``DOWNLOAD_RETRY_DELAYS_SECONDS``; every repetition is reported on stderr and
+    no partial file survives a failed attempt. Verifying the downloaded bytes
+    against the locked hash stays the caller's duty and is never repeated here;
+    that check also rejects a transfer that ended early without an error.
+    """
 
     if not url.startswith("https://"):
         raise ComponentLockError(f"Nur HTTPS-Downloads sind zulässig: {url}")
     target.parent.mkdir(parents=True, exist_ok=True)
-    request = urllib.request.Request(url, headers={"User-Agent": user_agent})
-    try:
-        with urllib.request.urlopen(request, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response, target.open("wb") as output:
-            shutil.copyfileobj(response, output)
-    except (OSError, urllib.error.URLError) as exc:
-        target.unlink(missing_ok=True)
-        raise ComponentLockError(f"Download fehlgeschlagen: {url}: {exc}") from exc
+    attempts = len(DOWNLOAD_RETRY_DELAYS_SECONDS) + 1
+    for attempt in range(1, attempts + 1):
+        # A fresh request per attempt: urllib counts followed redirects on the
+        # request object and reports a repeated redirect target as a loop.
+        request = urllib.request.Request(url, headers={"User-Agent": user_agent})
+        try:
+            with (
+                urllib.request.urlopen(request, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response,
+                target.open("wb") as output,
+            ):
+                shutil.copyfileobj(response, output)
+            return
+        except (OSError, http.client.HTTPException) as exc:
+            target.unlink(missing_ok=True)
+            if attempt == attempts or not _may_succeed_on_retry(exc):
+                tried = f" nach {attempt} Versuchen" if attempt > 1 else ""
+                raise ComponentLockError(f"Download fehlgeschlagen{tried}: {url}: {exc}") from exc
+            pause = DOWNLOAD_RETRY_DELAYS_SECONDS[attempt - 1]
+            print(
+                f"Download-Versuch {attempt} von {attempts} fehlgeschlagen ({exc}); "
+                f"neuer Versuch in {pause:g} Sekunden: {url}",
+                file=sys.stderr,
+            )
+            time.sleep(pause)
 
 
 def verify_file(path: Path, *, expected_sha256: str, expected_size: int | None = None) -> str:
@@ -337,6 +384,7 @@ class DirectoryReplacement:
 
 
 __all__ = [
+    "DOWNLOAD_RETRY_DELAYS_SECONDS",
     "DOWNLOAD_TIMEOUT_SECONDS",
     "FACTURX_EXTENDED_DIRECTORY",
     "FACTURX_EXTENDED_REPORT_TARGET",

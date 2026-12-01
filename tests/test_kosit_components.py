@@ -7,13 +7,18 @@ run offline and never touch ``vendor/`` of the repository.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import importlib.util
 import io
 import json
 import shutil
 import sys
+import time
+import urllib.error
+import urllib.request
 import zipfile
 from collections.abc import Callable
+from email.message import Message
 from pathlib import Path
 from typing import Any
 
@@ -257,6 +262,134 @@ def test_fetch_fileset_verifies_size_and_hash_and_reuses_a_valid_cache(tmp_path:
     assert not (tmp_path / "four" / "LICENSE").exists()
 
 
+# --- shared download --------------------------------------------------------
+
+DOWNLOAD_URL = "https://example.test/releases/download/v1/component.zip"
+
+
+def _http_error(status: int, reason: str) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError(DOWNLOAD_URL, status, reason, Message(), io.BytesIO())
+
+
+class _BrokenTransfer(io.BytesIO):
+    """A response that delivers a few bytes and then fails with a protocol error."""
+
+    def __init__(self) -> None:
+        super().__init__(b"part")
+
+    def read(self, size: int | None = -1) -> bytes:
+        data = super().read(size)
+        if data:
+            return data
+        raise http.client.IncompleteRead(b"", 12)
+
+
+def _upstream(monkeypatch: pytest.MonkeyPatch, *outcomes: Any) -> list[urllib.request.Request]:
+    """Script ``urlopen``: bytes are served, exceptions are raised, a class builds the response; the last repeats."""
+
+    requests: list[urllib.request.Request] = []
+
+    def urlopen(request: urllib.request.Request, timeout: float) -> Any:
+        assert timeout > 0
+        requests.append(request)
+        outcome = outcomes[min(len(requests), len(outcomes)) - 1]
+        if isinstance(outcome, bytes):
+            return io.BytesIO(outcome)
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome()
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    return requests
+
+
+@pytest.fixture()
+def pauses(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Record the waiting times between download attempts instead of sleeping."""
+
+    recorded: list[float] = []
+    monkeypatch.setattr(time, "sleep", recorded.append)
+    return recorded
+
+
+def test_download_repeats_a_request_whose_signed_redirect_had_expired(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pauses: list[float], capsys: pytest.CaptureFixture[str]
+) -> None:
+    # github.com redirects a release asset to a signed URL with a short-lived token and reuses that redirect for
+    # several requests. In CI run 46647709425 the asset host refused such a request with the non-standard status
+    # 618 "jwt:expired" although the asset existed.
+    requests = _upstream(monkeypatch, _http_error(618, "jwt:expired"), b"payload")
+    target = tmp_path / "cache" / "component.zip"
+
+    shared.download(DOWNLOAD_URL, target, user_agent="test-agent/1")
+
+    assert target.read_bytes() == b"payload"
+    assert [request.full_url for request in requests] == [DOWNLOAD_URL, DOWNLOAD_URL]
+    assert all(request.get_header("User-agent") == "test-agent/1" for request in requests)
+    # urllib counts followed redirects on the request object and reports a repeated target as a loop.
+    assert requests[0] is not requests[1]
+    assert pauses == [shared.DOWNLOAD_RETRY_DELAYS_SECONDS[0]]
+    notice = capsys.readouterr().err
+    assert "HTTP Error 618: jwt:expired" in notice and DOWNLOAD_URL in notice
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        pytest.param(_http_error(503, "Service Unavailable"), id="server-error"),
+        pytest.param(_http_error(429, "Too Many Requests"), id="rate-limit"),
+        pytest.param(urllib.error.URLError(TimeoutError("timed out")), id="timeout"),
+        pytest.param(ConnectionResetError("Connection reset by peer"), id="connection-reset"),
+        pytest.param(_BrokenTransfer, id="protocol-error-during-transfer"),
+    ],
+)
+def test_download_repeats_transient_failures_and_discards_the_partial_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pauses: list[float], failure: Any
+) -> None:
+    requests = _upstream(monkeypatch, failure, b"complete payload")
+    target = tmp_path / "component.zip"
+
+    shared.download(DOWNLOAD_URL, target, user_agent="t")
+
+    assert target.read_bytes() == b"complete payload"
+    assert len(requests) == 2
+    assert len(pauses) == 1
+
+
+def test_download_gives_up_after_the_configured_attempts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pauses: list[float]
+) -> None:
+    requests = _upstream(monkeypatch, _BrokenTransfer, _http_error(618, "jwt:expired"))
+    target = tmp_path / "component.zip"
+    attempts = len(shared.DOWNLOAD_RETRY_DELAYS_SECONDS) + 1
+
+    with pytest.raises(
+        shared.ComponentLockError, match=rf"nach {attempts} Versuchen: {DOWNLOAD_URL}: HTTP Error 618: jwt:expired"
+    ):
+        shared.download(DOWNLOAD_URL, target, user_agent="t")
+
+    assert attempts > 1
+    assert len(requests) == attempts
+    assert pauses == list(shared.DOWNLOAD_RETRY_DELAYS_SECONDS)
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("status", [401, 403, 404, 410])
+def test_download_does_not_repeat_a_definite_client_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pauses: list[float], status: int
+) -> None:
+    requests = _upstream(monkeypatch, _http_error(status, "Client Error"), b"payload")
+    target = tmp_path / "component.zip"
+
+    with pytest.raises(shared.ComponentLockError, match=f"HTTP Error {status}") as failure:
+        shared.download(DOWNLOAD_URL, target, user_agent="t")
+
+    assert "Versuchen" not in str(failure.value)
+    assert len(requests) == 1
+    assert pauses == []
+    assert not target.exists()
+
+
 def test_directory_replacement_restores_the_previous_tree_on_rollback(tmp_path: Path) -> None:
     target = tmp_path / "vendor" / "kosit"
     (target / "alt").mkdir(parents=True)
@@ -451,3 +584,58 @@ def test_windows_preparation_restores_both_trees_when_the_second_replacement_fai
     assert not list((tmp_path / "vendor").glob("kosit.previous-*"))
     assert not list((tmp_path / "runtime").glob("java.previous-*"))
     shutil.rmtree(tmp_path / "cache", ignore_errors=True)
+
+
+def test_windows_artifact_download_repeats_a_transient_failure(
+    windows_preparer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pauses: list[float]
+) -> None:
+    # CI run 46647709425: Java and the validator JAR arrived, the XRechnung configuration was refused once.
+    data = _config_zip_bytes()
+    component = _artifact("xrechnung-config.zip", data)
+    requests = _upstream(monkeypatch, _http_error(618, "jwt:expired"), data)
+    cache = tmp_path / "cache"
+
+    path = windows_preparer._download_locked(component, cache)
+
+    assert path == cache / "xrechnung-config.zip"
+    assert path.read_bytes() == data
+    assert [request.full_url for request in requests] == [component["url"]] * 2
+    assert len(pauses) == 1
+    assert [entry.name for entry in cache.iterdir()] == ["xrechnung-config.zip"]
+
+    # A verified file in the cache needs no further request.
+    assert windows_preparer._download_locked(component, cache) == path
+    assert len(requests) == 2
+
+
+def test_windows_artifact_download_fails_closed_without_repeating_a_hash_mismatch(
+    windows_preparer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pauses: list[float]
+) -> None:
+    data = _config_zip_bytes()
+    component = _artifact("xrechnung-config.zip", data)
+    requests = _upstream(monkeypatch, data[::-1])
+    cache = tmp_path / "cache"
+
+    with pytest.raises(windows_preparer.ComponentError, match="SHA-256-Prüfung für xrechnung-config.zip"):
+        windows_preparer._download_locked(component, cache)
+
+    assert len(requests) == 1
+    assert pauses == []
+    assert list(cache.iterdir()) == []
+
+
+def test_windows_artifact_download_names_the_component_of_a_final_failure(
+    windows_preparer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pauses: list[float]
+) -> None:
+    component = _artifact("xrechnung-config.zip", _config_zip_bytes())
+    requests = _upstream(monkeypatch, _http_error(404, "Not Found"))
+    cache = tmp_path / "cache"
+
+    with pytest.raises(windows_preparer.ComponentError) as failure:
+        windows_preparer._download_locked(component, cache)
+
+    assert "xrechnung-config.zip" in str(failure.value)
+    assert "HTTP Error 404: Not Found" in str(failure.value)
+    assert len(requests) == 1
+    assert pauses == []
+    assert list(cache.iterdir()) == []
