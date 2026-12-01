@@ -12,8 +12,6 @@ import argparse
 import shutil
 import sys
 import tempfile
-import urllib.error
-import urllib.request
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -64,13 +62,7 @@ def _download_locked(component: dict[str, Any], cache_dir: Path) -> Path:
     target.unlink(missing_ok=True)
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_suffix(target.suffix + ".tmp")
-    request = urllib.request.Request(component["url"], headers={"User-Agent": USER_AGENT})
-    try:
-        with urllib.request.urlopen(request, timeout=180) as response, temporary.open("wb") as output:
-            shutil.copyfileobj(response, output)
-    except (OSError, urllib.error.URLError) as exc:
-        temporary.unlink(missing_ok=True)
-        raise ComponentError(f"Download von {component['filename']} fehlgeschlagen: {exc}") from exc
+    _download_file(component["url"], temporary)
 
     actual = sha256_file(temporary).lower()
     if actual != expected:

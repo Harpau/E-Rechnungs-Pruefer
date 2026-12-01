@@ -217,6 +217,9 @@ Der Installer:
 - prüft das JAR-Manifest auf `Main-Class`;
 - installiert ausschließlich die in `packaging/kosit/components.lock.json` festgelegten Artefakte;
 - prüft deren verpflichtende SHA-256-Prüfsummen vor der Installation;
+- wiederholt einen vorübergehend gescheiterten Download (Zeitüberschreitung, Verbindungs- oder Protokollfehler,
+  HTTP 408, 425, 429 oder ein Status ab 500) bis zu drei Mal nach 2, 5 und 15 Sekunden; eine abweichende
+  Prüfsumme wird nie wiederholt;
 - installiert die XRechnung-Szenarien nach `vendor/kosit/`;
 - lädt die Factur-X-1.09.2-EXTENDED-Artefakte (XSD, Schematron, XSLT, Codelisten, LICENSE) einzeln und
   hashgebunden vom festgeschriebenen Commit des FNFE-MPE-Repositorys `fnfempe/France_RFE` nach
