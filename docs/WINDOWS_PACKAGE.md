@@ -301,9 +301,10 @@ Maschinenzustand.
 `runtime/java/` und `vendor/kosit/` für PyInstaller vor. Ein vorübergehend gescheiterter Download
 (Zeitüberschreitung, Verbindungs- oder Protokollfehler, HTTP 408, 425, 429 oder ein Status ab 500, etwa GitHubs
 `618 jwt:expired`) wird bis zu drei Mal nach 2, 5 und 15 Sekunden wiederholt; eine abweichende Prüfsumme beendet
-den Lauf sofort. ZIP-Ziele werden vor dem Entpacken gegen Pfadtraversierung geprüft. Bei einer Aktualisierung
-müssen Version, Dateiname, URL und veröffentlichte Prüfsumme gemeinsam geprüft werden. Anschließend sind mindestens
-eine Annahme und eine Ablehnung real mit KoSIT zu testen.
+den Lauf sofort. Dieselbe Regel gilt für den Abruf des Inno-Setup-Installers durch
+`scripts/install_inno_setup.ps1`. ZIP-Ziele werden vor dem Entpacken gegen Pfadtraversierung geprüft. Bei einer
+Aktualisierung müssen Version, Dateiname, URL und veröffentlichte Prüfsumme gemeinsam geprüft werden. Anschließend
+sind mindestens eine Annahme und eine Ablehnung real mit KoSIT zu testen.
 
 ## Lokaler Build auf Windows
 

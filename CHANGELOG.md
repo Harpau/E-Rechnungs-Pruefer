@@ -19,6 +19,15 @@ Alle wesentlichen Änderungen werden in diesem Dokument festgehalten. Das Projek
   Download-Funktion in `scripts/kosit_components.py` wie die Factur-X-EXTENDED-Artefakte. Ein endgültig
   gescheiterter Download nennt jetzt die vollständige URL und die Zahl der Versuche.
 
+### Windows-Build
+
+- `scripts/install_inno_setup.ps1` wiederholt den Download des festgeschriebenen Inno-Setup-Installers nach
+  derselben Regel wie die Komponenten-Downloads: bis zu drei Mal nach 2, 5 und 15 Sekunden bei
+  Zeitüberschreitungen, Verbindungsfehlern, HTTP 408, 425, 429 und jedem Status ab 500. Eindeutige Clientfehler
+  wie 403 oder 404 und eine abweichende SHA-256-Prüfsumme beenden den Lauf weiterhin sofort. Das Skript lädt den
+  Installer in CI- und Release-Läufen bei jedem Windows-Build von GitHub Releases; bisher brach ein einzelner
+  abgelehnter Abruf den Build ab.
+
 ## 2.2.1 – 2026-11-16
 
 ### Umstellung auf pypdf 7 (Quell-, Container- und Windows-Installationen)

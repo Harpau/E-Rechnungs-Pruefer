@@ -122,7 +122,8 @@ $InnoSetupCompiler = .\scripts\install_inno_setup.ps1
 
 Die CI- und signierten GitHub-Builds installieren zusätzlich den offiziellen Inno-Setup-7.0.2-x64-Compiler aus
 seinem unveränderlichen Releaseasset, prüfen Installer und Compiler gegen die festgeschriebenen SHA-256-Werte
-und übergeben ausschließlich diesen Compilerpfad an den Windows-Build. Die signierten GitHub-Builds verwenden
+und übergeben ausschließlich diesen Compilerpfad an den Windows-Build. Ein vorübergehend gescheiterter Abruf des
+Releaseassets wird bis zu drei Mal nach 2, 5 und 15 Sekunden wiederholt. Die signierten GitHub-Builds verwenden
 außerdem exakt CPython 3.13.14 und installieren sämtliche Laufzeit-, Test- und Buildabhängigkeiten ausschließlich
 aus `packaging/windows/requirements-release.txt`. Dort sind alle Pakete samt
 transitiven Abhängigkeiten auf die ausgewählten Windows-x64-Wheels und deren SHA-256-Hashes festgelegt. Dadurch
