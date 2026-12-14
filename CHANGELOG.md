@@ -4,6 +4,80 @@ Alle wesentlichen Änderungen werden in diesem Dokument festgehalten. Das Projek
 
 ## Unveröffentlicht
 
+### Sicherheitsaktualisierung: pypdf 7.4.0 (Quell-, Container- und Windows-Installationen)
+
+- pypdf, das eingebettete Rechnungs-XML aus hochgeladenen PDF-Dateien liest und damit nicht vertrauenswürdige
+  Eingaben verarbeitet, ist von 7.1.0 auf 7.4.0 angehoben. Quell- und Containerinstallationen verlangen jetzt
+  `pypdf>=7.4.0,<8` statt `>=7.1.0,<8`; der Windows-Release-Lock legt pypdf 7.4.0 mit dem SHA-256 des auf PyPI
+  veröffentlichten Wheels fest. Der Schutztest prüft Untergrenze, Ausschluss von 7.3.1, der Reihe 6 und der
+  nächsten Hauptversion 8, Lock-Version und Wheel-Digest. pypdf 7.4.0 bringt unter CPython 3.11 und neuer
+  weiterhin keine eigenen Laufzeitabhängigkeiten mit; die übrigen Einträge des Windows-Locks bleiben unverändert.
+- Anlass sind dreizehn Sicherheitshinweise, die das pypdf-Projekt zwischen dem 18. November und dem 14. Dezember
+  2026 veröffentlicht hat und die pypdf 7.1.0 betreffen. Sie beschreiben, dass eine präparierte PDF übermäßig
+  viel Arbeitsspeicher belegen kann; die Maintainer stufen alle als mittel ein. Vier davon liegen auf dem
+  Lesepfad der Anwendung:
+  - GHSA-5chg-c4f3-fw2p (CVE-2026-145060, behoben in 7.1.1): Beim Öffnen einer PDF mit vielen
+    Querverweis-Strömen blieb deren Inhalt unnötig im Speicher.
+  - GHSA-p3v2-r3fx-qpm6 (behoben in 7.1.1): Bei einer hybriden Querverweistabelle ließ sich die Eintragsgrenze
+    für Querverweis-Ströme umgehen.
+  - GHSA-cqpq-3wwr-f5p2 (behoben in 7.1.1): Zugriff auf einen Strom mit dem Filter `/ASCIIHexDecode`.
+  - GHSA-8228-3pmm-p2wh (CVE-2026-150311, behoben in 7.2.0): Laden der eingebetteten Dateien.
+
+  Die ersten beiden wirken schon beim Öffnen der PDF, also bevor die eigenen Grenzen der Anwendung für Anzahl und
+  Größe der Anhänge greifen; davor steht nur die Uploadgrenze. Mögliche Folge ist ein stark wachsender oder
+  abbrechender Prozess, kein Abfluss von Rechnungsdaten. Die Zuordnung zum Lesepfad folgt aus den Hinweistexten
+  und dem Aufrufpfad in `app/source.py`; nachgestellt wurde keiner der Fälle.
+- Die übrigen neun Hinweise betreffen Funktionen, die die Anwendung nicht aufruft; sie liest ausschließlich
+  eingebettete Dateien und die Seitenzahl. Es sind Seitenlabels (GHSA-j9r2-rv26-5qv2), Inline-Bilder
+  (GHSA-7f8r-xhw3-553h), `/Indexed`-Farbräume (GHSA-q8xc-gmv4-62h9), CMaps (GHSA-vxwm-8m4v-3m2w,
+  GHSA-q6rc-4jr6-xr5p), benannte Ziele (GHSA-qhwx-25gm-r8w7), Gliederungen beim Schreiben
+  (GHSA-cqgj-xrgp-fjxw), dekodierte Inhaltsströme bei der Textextraktion (GHSA-rvrg-hgq3-7xhv) und
+  Artikel-Threads beim Schreiben (GHSA-897p-rv66-3vvf). Mit 7.4.0 sind auch sie behoben. Am 2026-12-14 lagen für
+  pypdf 7.4.0 keine Sicherheitshinweise vor, weder beim pypdf-Projekt noch in der GitHub Advisory Database oder
+  in den PyPI-Auditdaten.
+- Verhaltensänderung bei verschachtelten Anhangsbäumen: pypdf durchläuft den Namensbaum der eingebetteten Dateien
+  seit 7.2.0 vollständig. Bis 7.1.1 las es nur die Blätter direkt unter der Wurzel; ein Anhang unter einem
+  Zwischenknoten (ISO 32000-1, 7.9.6) blieb unsichtbar. Eine Hybrid-PDF, deren Rechnungs-XML dort liegt, wurde
+  deshalb mit `422 invoice_input_error` als Sicht-PDF ohne eingebettete XML-Rechnung abgelehnt und wird jetzt
+  gelesen. Lag daneben ein weiterer XML-Anhang in einem Blatt direkt unter der Wurzel, wurde bisher dieser ohne
+  Hinweis als Rechnung ausgewählt und ausgewertet; jetzt gilt der Vorrang bekannter Rechnungsnamen über den
+  ganzen Baum. Bei solchen PDFs ändern sich damit `source.container.selected_attachment`,
+  `source.container.attachment_count`, `source.invoice_xml`, `source.attachments[]` und das daraus abgeleitete
+  Prüfergebnis. Die Grenze von 100 eingebetteten Dateien gilt jetzt ebenfalls für den ganzen Baum. Zwei neue
+  Regressionstests mit synthetischen PDFs decken beide Fälle ab; sie scheitern unter pypdf 7.1.0.
+- Zwei Randfälle bei Namensbäumen, die nicht der Norm entsprechen: Enthält die Wurzel zugleich `/Names` und
+  `/Kids`, stehen die Einträge der Wurzel in `source.attachments[]` jetzt vor denen der Kindknoten statt
+  dahinter; die Nummerierung gleichnamiger Anhänge folgt dieser Reihenfolge, die Auswahl der Rechnung ändert
+  sich nicht. Ist `/Kids` der Wurzel kein Array, werden die Einträge unter `/Names` jetzt gelesen statt
+  übergangen.
+- Die bisherigen Regressionstests mit synthetischen Hybrid-PDFs laufen unter pypdf 7.4.0 unverändert durch.
+  Kennwortgeschützte PDFs werden weiterhin abgelehnt, mit leerem Passwort verschlüsselte weiterhin verarbeitet,
+  und eine Sicht-PDF ohne eingebettete XML gilt weiterhin nicht als E-Rechnung. pypdf begrenzt die Zahl
+  eingebetteter Dateien seit 7.2.0 selbst auf 1000; die Grenze der Anwendung von 100 greift vorher und meldet
+  sich mit dem bisherigen Text. Die Robustheitsänderungen von pypdf 7.1.1 bis 7.4.0 für beschädigte
+  Querverweis-, Objektstrom- und Filterdaten ändern an der Behandlung nichts: Eine solche PDF wird entweder
+  gelesen oder endet kontrolliert mit dem bestehenden Eingabefehler; der daran angehängte Fehlertext von pypdf
+  kann anders lauten.
+- Neuer Schutztest für den Lesepfad üblicher PDF-Dateien: Eine byteweise gebaute, synthetische PDF 1.5 enthält
+  einen Querverweis-Strom mit PNG-Prädiktor, einen Objektstrom und einen FlateDecode-komprimierten Anhang. Die
+  übrigen Test-PDFs entstehen mit dem `PdfWriter` und verwenden klassische Querverweistabellen, sodass dieser
+  Pfad bisher nicht abgedeckt war; pypdf 7.4.0 hat die Prädiktor-Dekodierung in ein eigenes Modul verlegt.
+- Berichtigung zu 2.2.1: Dort heißt es, zu den Härtungen aus pypdf 7.0.0 und 7.0.1 seien keine CVE- oder
+  GHSA-Kennungen veröffentlicht und für pypdf 6.21.4 hätten am 2026-11-13 keine bekannten Sicherheitshinweise
+  vorgelegen. Das traf nicht zu. Das pypdf-Projekt hatte am 6. und 10. November 2026 sechs Hinweise mit
+  GHSA-Kennung für Versionen vor 7.0.0 beziehungsweise 7.0.1 veröffentlicht (GHSA-g7p9-v9rc-c6rj,
+  GHSA-rfv5-695j-j993, GHSA-cmpx-464x-82c3, GHSA-59jv-x5x2-gg4c, GHSA-mwj3-fpmc-hjcv, GHSA-fhff-j4m8-439h), die
+  damit auch 6.21.4 betrafen. Sie stehen bis heute nur als Repository-Advisories bei `py-pdf/pypdf` und fehlen
+  in der GitHub Advisory Database und in den PyPI-Auditdaten, aus denen Dependabot und `pip-audit` lesen; die
+  damalige Prüfung stützte sich auf diese Quellen. Für 7.1.0 lagen am 2026-11-13 tatsächlich noch keine Hinweise
+  vor, und 2.2.1 enthielt die Korrekturen aus 7.0.0 und 7.0.1 bereits. `docs/RELEASE.md` nennt die Abfrage der
+  Repository-Advisories jetzt als eigenen Schritt der Qualitätsprüfung.
+- Aktualisierung im Quellbetrieb: `scripts/start.sh` und `scripts\start.bat` installieren Abhängigkeiten nur, wenn
+  ein Import fehlschlägt. Eine vorhandene `.venv` behält deshalb ihre pypdf-Version (je nach Installationszeitpunkt
+  7.1.0 bis 7.3.1), bis die Abhängigkeiten dort einmalig mit `python -m pip install -r requirements.txt` neu
+  installiert werden. Die Windows-Installer enthalten pypdf 7.4.0; ein neu gebautes Container-Image installiert
+  pypdf nach `requirements.txt`.
+
 ### Offizielle Prüfkomponenten (KoSIT)
 
 - `scripts/install_kosit.py` und `scripts/prepare_windows_components.py` wiederholen einen fehlgeschlagenen
@@ -51,7 +125,8 @@ Alle wesentlichen Änderungen werden in diesem Dokument festgehalten. Das Projek
   Dekodierarbeit für XFA-Formulare, strengere Bildgrößenlimits, zufällige statt aus dem Inhalt abgeleitete
   Dateikennungen beim Schreiben) betreffen Funktionen, die die Anwendung nicht aufruft: Sie liest ausschließlich
   eingebettete Dateien und die Seitenzahl. Zu diesen Härtungen sind keine CVE- oder GHSA-Kennungen veröffentlicht;
-  für pypdf 6.21.4 und 7.1.0 lagen am 2026-11-13 keine bekannten Sicherheitshinweise vor.
+  für pypdf 6.21.4 und 7.1.0 lagen am 2026-11-13 keine bekannten Sicherheitshinweise vor. (Berichtigt in 2.2.2:
+  Die Aussage zu den Kennungen und zu 6.21.4 traf nicht zu, siehe dort.)
 - Die bisherigen Regressionstests mit synthetischen Hybrid-PDFs laufen unter pypdf 7.1.0 unverändert durch.
   Kennwortgeschützte PDFs werden weiterhin abgelehnt, mit leerem Passwort verschlüsselte weiterhin verarbeitet,
   und eine Sicht-PDF ohne eingebettete XML gilt weiterhin nicht als E-Rechnung. pypdf 7 entfernt lange

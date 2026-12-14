@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import zlib
 from dataclasses import replace
 from hashlib import sha256
 from io import BytesIO
@@ -162,6 +163,176 @@ def test_utf8_encoded_preferred_attachment_name_keeps_priority(ubl_path):
     assert source.xml_bytes == preferred
     assert source.container["selected_attachment"] == "factur-x.xml"
     assert sorted(row["name"] for row in source.attachments) == ["custom.xml", "factur-x.xml"]
+
+
+def _minimal_pdf(*objects: bytes) -> bytes:
+    """Schreibt die Objekte 1 bis n mit klassischer Querverweistabelle; Objekt 1 ist der Dokumentkatalog."""
+    output = bytearray(b"%PDF-1.7\n")
+    offsets: list[int] = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(output))
+        output += b"%d 0 obj\n%b\nendobj\n" % (number, body)
+    xref_offset = len(output)
+    output += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    for offset in offsets:
+        output += b"%010d 00000 n \n" % offset
+    output += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref_offset)
+    return bytes(output)
+
+
+def _embedded_file_objects(name: bytes, payload: bytes, *, stream_number: int) -> tuple[bytes, bytes]:
+    """Liefert Dateispezifikation und Dateistrom eines Anhangs; der Strom erhält die Objektnummer stream_number."""
+    file_specification = b"<< /Type /Filespec /F (%b) /UF (%b) /EF << /F %d 0 R >> >>" % (name, name, stream_number)
+    file_stream = b"<< /Type /EmbeddedFile /Length %d >>\nstream\n%b\nendstream" % (len(payload), payload)
+    return file_specification, file_stream
+
+
+_SYNTHETIC_PAGE_TREE = (
+    b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>",
+)
+
+
+def test_attachment_below_intermediate_name_tree_node_is_found(ubl_path):
+    # Ein Namensbaum darf zwischen Wurzel und Blatt Zwischenknoten haben (ISO 32000-1, 7.9.6). pypdf durchläuft den
+    # Baum der eingebetteten Dateien seit 7.2.0 vollständig; davor las es nur die Blätter direkt unter der Wurzel,
+    # sodass diese PDF als Sicht-PDF ohne eingebettete XML-Rechnung abgelehnt wurde.
+    payload = ubl_path.read_bytes()
+    file_specification, file_stream = _embedded_file_objects(b"factur-x.xml", payload, stream_number=8)
+    pdf = _minimal_pdf(
+        b"<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles 4 0 R >> >>",
+        *_SYNTHETIC_PAGE_TREE,
+        b"<< /Kids [5 0 R] >>",
+        b"<< /Limits [(factur-x.xml) (factur-x.xml)] /Kids [6 0 R] >>",
+        b"<< /Limits [(factur-x.xml) (factur-x.xml)] /Names [(factur-x.xml) 7 0 R] >>",
+        file_specification,
+        file_stream,
+    )
+
+    source = extract_source(pdf, "verschachtelter-namensbaum.pdf", "application/pdf")
+
+    assert source.xml_bytes == payload
+    assert source.xml_filename == "factur-x.xml"
+    assert source.container == {
+        "type": "PDF mit eingebetteter XML",
+        "page_count": 1,
+        "selected_attachment": "factur-x.xml",
+        "attachment_count": 1,
+    }
+
+
+def test_preferred_attachment_below_intermediate_name_tree_node_keeps_priority(ubl_path):
+    # Gemischte Tiefe: "custom.xml" liegt in einem Blatt direkt unter der Wurzel, "factur-x.xml" eine Ebene tiefer.
+    # Bis pypdf 7.1.1 war nur "custom.xml" sichtbar und wurde ohne Hinweis als Rechnung ausgewählt.
+    preferred = ubl_path.read_bytes()
+    other = b"<synthetic-generic-invoice />"
+    other_specification, other_stream = _embedded_file_objects(b"custom.xml", other, stream_number=9)
+    preferred_specification, preferred_stream = _embedded_file_objects(b"factur-x.xml", preferred, stream_number=11)
+    pdf = _minimal_pdf(
+        b"<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles 4 0 R >> >>",
+        *_SYNTHETIC_PAGE_TREE,
+        b"<< /Kids [5 0 R 6 0 R] >>",
+        b"<< /Limits [(custom.xml) (custom.xml)] /Names [(custom.xml) 8 0 R] >>",
+        b"<< /Limits [(factur-x.xml) (factur-x.xml)] /Kids [7 0 R] >>",
+        b"<< /Limits [(factur-x.xml) (factur-x.xml)] /Names [(factur-x.xml) 10 0 R] >>",
+        other_specification,
+        other_stream,
+        preferred_specification,
+        preferred_stream,
+    )
+
+    source = extract_source(pdf, "gemischter-namensbaum.pdf", "application/pdf")
+
+    assert source.xml_filename == "factur-x.xml"
+    assert source.xml_bytes == preferred
+    assert source.container["selected_attachment"] == "factur-x.xml"
+    assert [row["name"] for row in source.attachments] == ["custom.xml", "factur-x.xml"]
+
+
+def _pdf_with_cross_reference_stream(attachment_name: bytes, payload: bytes) -> bytes:
+    """Baut eine PDF 1.5 mit Querverweis-Strom, Objektstrom und FlateDecode-komprimiertem Anhang.
+
+    Namensbaum (Objekt 4) und Dateispezifikation (Objekt 5) liegen im Objektstrom 7. Der Querverweis-Strom
+    (Objekt 8) ist mit dem PNG-Prädiktor "Up" kodiert, wie ihn gängige PDF-Erzeuger schreiben.
+    """
+    compressed_payload = zlib.compress(payload)
+    name_tree = b"<< /Names [(%b) 5 0 R] >>" % attachment_name
+    file_specification = b"<< /Type /Filespec /F (%b) /UF (%b) /EF << /F 6 0 R >> >>" % (
+        attachment_name,
+        attachment_name,
+    )
+    object_stream_index = b"4 0 5 %d " % (len(name_tree) + 1)
+    object_stream = zlib.compress(object_stream_index + name_tree + b" " + file_specification)
+    plain_objects = {
+        1: b"<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles 4 0 R >> >>",
+        2: b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        3: b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>",
+        6: b"<< /Type /EmbeddedFile /Filter /FlateDecode /Length %d >>\nstream\n%b\nendstream"
+        % (len(compressed_payload), compressed_payload),
+        7: b"<< /Type /ObjStm /N 2 /First %d /Filter /FlateDecode /Length %d >>\nstream\n%b\nendstream"
+        % (len(object_stream_index), len(object_stream), object_stream),
+    }
+
+    output = bytearray(b"%PDF-1.5\n")
+    offsets: dict[int, int] = {}
+    for number, body in plain_objects.items():
+        offsets[number] = len(output)
+        output += b"%d 0 obj\n%b\nendobj\n" % (number, body)
+    offsets[8] = len(output)
+
+    # Je Objekt eine Zeile aus Typ (1 Byte), Position bzw. Objektstromnummer (4 Bytes) und Generation bzw. Index.
+    entries = [
+        (0, 0, 255),
+        (1, offsets[1], 0),
+        (1, offsets[2], 0),
+        (1, offsets[3], 0),
+        (2, 7, 0),
+        (2, 7, 1),
+        (1, offsets[6], 0),
+        (1, offsets[7], 0),
+        (1, offsets[8], 0),
+    ]
+    predicted = bytearray()
+    previous_row = bytes(6)
+    for entry_type, position, generation in entries:
+        row = bytes([entry_type]) + position.to_bytes(4, "big") + bytes([generation])
+        predicted += b"\x02" + bytes((value - above) % 256 for value, above in zip(row, previous_row, strict=True))
+        previous_row = row
+    cross_reference_stream = zlib.compress(bytes(predicted))
+    output += (
+        b"8 0 obj\n<< /Type /XRef /Size 9 /Root 1 0 R /W [1 4 1] /Filter /FlateDecode"
+        b" /DecodeParms << /Predictor 12 /Columns 6 >> /Length %d >>\nstream\n%b\nendstream\nendobj\n"
+        % (len(cross_reference_stream), cross_reference_stream)
+    )
+    output += b"startxref\n%d\n%%%%EOF\n" % offsets[8]
+    return bytes(output)
+
+
+def test_pdf_with_cross_reference_stream_and_object_stream_is_supported(ubl_path):
+    # PdfWriter schreibt eine klassische Querverweistabelle und unkomprimierte Objekte. Gängige Erzeuger schreiben
+    # seit PDF 1.5 dagegen Querverweis-Ströme mit PNG-Prädiktor und Objektströme (ISO 32000-1, 7.5.7 und 7.5.8).
+    # Diese byteweise gebaute PDF deckt den Lesepfad ab, den pypdf beim Öffnen solcher Dateien nimmt.
+    payload = ubl_path.read_bytes()
+    pdf = _pdf_with_cross_reference_stream(b"factur-x.xml", payload)
+
+    source = extract_source(pdf, "querverweis-strom.pdf", "application/pdf")
+
+    assert source.xml_bytes == payload
+    assert source.xml_filename == "factur-x.xml"
+    assert source.container == {
+        "type": "PDF mit eingebetteter XML",
+        "page_count": 1,
+        "selected_attachment": "factur-x.xml",
+        "attachment_count": 1,
+    }
+    assert source.attachments == [
+        {
+            "name": "factur-x.xml",
+            "size": len(payload),
+            "sha256": sha256(payload).hexdigest(),
+            "is_xml": True,
+        }
+    ]
 
 
 def test_same_named_candidates_with_different_content_are_rejected(pdf_bytes_factory):
