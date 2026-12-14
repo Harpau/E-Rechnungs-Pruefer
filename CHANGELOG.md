@@ -4,6 +4,8 @@ Alle wesentlichen Änderungen werden in diesem Dokument festgehalten. Das Projek
 
 ## Unveröffentlicht
 
+## 2.2.2 – 2026-12-15
+
 ### Sicherheitsaktualisierung: pypdf 7.4.0 (Quell-, Container- und Windows-Installationen)
 
 - pypdf, das eingebettete Rechnungs-XML aus hochgeladenen PDF-Dateien liest und damit nicht vertrauenswürdige
