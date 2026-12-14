@@ -128,6 +128,7 @@ files = [
   "scripts/kosit_components.py",
   "scripts/install_kosit.py",
   "scripts/prepare_windows_components.py",
+  "scripts/check_pypdf_advisories.py",
 ]
 check_untyped_defs = true
 no_implicit_optional = true

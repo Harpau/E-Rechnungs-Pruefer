@@ -36,6 +36,7 @@ Nachweis für den Inhalt des späteren Tag-Builds.
 python -m pip_audit --strict .
 python -m pip_audit --strict --disable-pip --require-hashes \
   -r packaging/windows/requirements-release.txt
+python scripts/check_pypdf_advisories.py
 ```
 
 Der Projektmodus prüft die in `pyproject.toml` deklarierten Fremdabhängigkeiten, ohne das lokal editierbar
@@ -44,18 +45,37 @@ installierte und nicht auf PyPI veröffentlichte Projekt selbst als externe Dist
 `pip-audit` und Dependabot lesen die PyPI-Auditdaten beziehungsweise die GitHub Advisory Database. Das
 pypdf-Projekt veröffentlicht Sicherheitshinweise zuerst als Repository-Advisories; bis sie in diesen Datenbanken
 erscheinen, können Wochen vergehen. pypdf verarbeitet hochgeladene und damit nicht vertrauenswürdige PDFs.
-Deshalb zusätzlich die Hinweise des Projekts mit der in `packaging/windows/requirements-release.txt` gesperrten
-pypdf-Version vergleichen:
+`scripts/check_pypdf_advisories.py` vergleicht deshalb die in `packaging/windows/requirements-release.txt`
+gesperrte pypdf-Version und die Untergrenze aus `pyproject.toml` mit den veröffentlichten Hinweisen von
+`py-pdf/pypdf`. Derselbe Abgleich läuft wöchentlich im Workflow `dependency-audit.yml`, siehe
+[`GITHUB_SETUP.md`](GITHUB_SETUP.md).
 
-```sh
-gh api 'repos/py-pdf/pypdf/security-advisories?per_page=30&sort=published&direction=desc' \
-  --jq '.[] | "\(.published_at[0:10]) \(.ghsa_id) \(.vulnerabilities[0].vulnerable_version_range) \(.summary)"'
+Das Skript endet mit 0, wenn kein Hinweis offen und keine Quittung veraltet ist, mit 1 bei einem offenen Hinweis
+oder einer veralteten Quittung und mit 2, wenn die Prüfung selbst scheitert (Netzwerk, API, unerwartete Daten).
+Ein Lauf mit 2 ist kein Ergebnis und wird wiederholt. Ein Versionsbereich, den das Skript nicht auswerten kann,
+gilt als betroffen.
+
+Jeder offene Hinweis wird vor dem Tag bewertet. Liegt die beschriebene Funktion auf dem Lesepfad von
+`app/source.py` (Öffnen der PDF, eingebettete Dateien, Seitenzahl), wird pypdf vor dem Release angehoben;
+`--pypdf-version <Version>` zeigt vorab das Ergebnis für die Zielversion. Andernfalls wird der Hinweis in
+`packaging/pypdf-advisories-reviewed.json` unter `reviewed` quittiert, und das Änderungsprotokoll des Releases
+nennt den Hinweis und die Begründung:
+
+```json
+{
+  "ghsa_id": "GHSA-xxxx-xxxx-xxxx",
+  "pypdf_version": "7.4.0",
+  "assessment": "nicht auf dem Lesepfad",
+  "reason": "Betrifft Seitenlabels; app/source.py ruft sie nicht ab.",
+  "reviewed_on": "2026-12-14"
+}
 ```
 
-Ein Hinweis, dessen betroffener Versionsbereich die gesperrte Version einschließt, wird vor dem Tag bewertet:
-Liegt die beschriebene Funktion auf dem Lesepfad von `app/source.py` (Öffnen der PDF, eingebettete Dateien,
-Seitenzahl), wird pypdf vor dem Release angehoben; andernfalls nennt das Änderungsprotokoll den Hinweis und die
-Begründung.
+Als Bewertung ist nur `nicht auf dem Lesepfad` zulässig; ein Hinweis auf dem Lesepfad wird nicht quittiert. Eine
+Quittung gilt nur für die pypdf-Version, für die sie bewertet wurde (`pypdf_version`). Wird pypdf angehoben,
+werden die Einträge entfernt; betrifft ein Hinweis auch die neue Version, wird er neu bewertet und neu
+eingetragen. Das lokale Gate schlägt fehl, solange die Datei Einträge für eine andere als die gesperrte Version
+enthält. Ändert sich der Lesepfad in `app/source.py`, werden alle Quittungen neu bewertet.
 
 Die anonymisierten CII-/UBL-Beispiele und die Hybrid-PDF sind durch die Regressionstests abgedeckt. Eine
 zusätzliche manuelle Sichtprüfung ist nur erforderlich, wenn eine Änderung ein visuelles Verhalten einführt,
