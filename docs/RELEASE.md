@@ -57,9 +57,9 @@ gilt als betroffen.
 
 Jeder offene Hinweis wird vor dem Tag bewertet. Liegt die beschriebene Funktion auf dem Lesepfad von
 `app/source.py` (Öffnen der PDF, eingebettete Dateien, Seitenzahl), wird pypdf vor dem Release angehoben;
-`--pypdf-version <Version>` zeigt vorab das Ergebnis für die Zielversion. Andernfalls wird der Hinweis in
-`packaging/pypdf-advisories-reviewed.json` unter `reviewed` quittiert, und das Änderungsprotokoll des Releases
-nennt den Hinweis und die Begründung:
+`--pypdf-version <Version>` zeigt vorab das Ergebnis für die Zielversion und prüft dabei nur diese, nicht Lock
+und Untergrenze. Andernfalls wird der Hinweis in `packaging/pypdf-advisories-reviewed.json` unter `reviewed`
+quittiert, und das Änderungsprotokoll des Releases nennt den Hinweis und die Begründung:
 
 ```json
 {

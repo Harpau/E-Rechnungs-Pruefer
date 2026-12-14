@@ -66,9 +66,16 @@ MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 # second, third and fourth attempt of a request that can fail temporarily.
 RETRY_DELAYS_SECONDS: tuple[float, ...] = (2.0, 5.0, 15.0)
 _RETRYABLE_CLIENT_ERRORS = frozenset({408, 425, 429})
-# Advisories of the repository that name another distribution. Every other package
-# name, including a missing or misspelled one, is evaluated as pypdf.
-OTHER_PACKAGES = frozenset({"pypdf2"})
+# The repository also holds advisories for the predecessor distribution PyPDF2. Two of
+# them carry a PyPDF2 entry that would match every pypdf version (">=2.2.0" without an
+# upper bound) or cannot be evaluated ("PyPDF2==2.10.5"). Only the PyPDF2 entries of
+# exactly these advisories are skipped. Every other entry is evaluated as pypdf, whatever
+# package it names: names in the advisories have been wrong before ("pypi"), and a
+# skipped entry is never looked at again.
+PYPDF2_ADVISORIES = frozenset({"GHSA-4vvm-4w3v-6mr8", "GHSA-hm9v-vj3r-r55m"})
+# 91 advisories were published on 2026-12-14 and the number only grows. A shorter list
+# is an incomplete answer and must not pass as "nothing found".
+MIN_EXPECTED_ADVISORIES = 80
 
 REVIEW_SCHEMA_VERSION = 1
 ASSESSMENT_NOT_ON_READ_PATH = "nicht auf dem Lesepfad"
@@ -120,8 +127,10 @@ class Advisory(NamedTuple):
     ghsa_id: str
     published: str
     summary: str
-    # Raw ranges of the entries that count as pypdf; "" stands for a missing range.
+    # Raw ranges of the evaluated entries; "" stands for a missing range.
     ranges: tuple[str, ...]
+    # Number of PyPDF2 entries that were skipped, see PYPDF2_ADVISORIES.
+    skipped: int
 
 
 class Review(NamedTuple):
@@ -140,16 +149,22 @@ class Finding(NamedTuple):
 
 class Report(NamedTuple):
     total: int
+    skipped: int
     unreviewed: tuple[Finding, ...]
     acknowledged: tuple[tuple[Finding, Review], ...]
     stale: tuple[tuple[Review, str], ...]
 
 
 def _clean(value: object, limit: int = 160) -> str:
-    """Reduce text from the API or a local file to one printable line."""
+    """Reduce text from the API or a local file to one printable line without log commands.
+
+    The GitHub Actions runner reads ``##[command]`` anywhere in a log line and
+    ``::command::`` at its start; both markers are broken up.
+    """
 
     text = value[: 4 * limit] if isinstance(value, str) else ""
     text = " ".join("".join(character if character.isprintable() else " " for character in text).split())
+    text = re.sub(r":(?=:)|##(?=\[)", r"\g<0> ", text)
     return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
@@ -344,10 +359,12 @@ def _parse_advisory(item: object) -> Advisory:
     if not isinstance(vulnerabilities, list) or not all(isinstance(entry, dict) for entry in vulnerabilities):
         raise AdvisoryCheckError(f"{ghsa_id}: Das Feld vulnerabilities hat nicht die erwartete Form.")
     ranges: list[str] = []
+    skipped = 0
     for entry in vulnerabilities:
         package = entry.get("package")
         name = package.get("name") if isinstance(package, dict) else None
-        if isinstance(name, str) and re.sub(r"[-_.]+", "-", name).lower() in OTHER_PACKAGES:
+        if ghsa_id in PYPDF2_ADVISORIES and isinstance(name, str) and name.lower() == "pypdf2":
+            skipped += 1
             continue
         value = entry.get("vulnerable_version_range")
         ranges.append(value.strip() if isinstance(value, str) else "")
@@ -359,6 +376,7 @@ def _parse_advisory(item: object) -> Advisory:
         published=published[:10] if isinstance(published, str) and _ISO_DATE_RE.match(published) else "ohne Datum",
         summary=_clean(item.get("summary")) or "(ohne Titel)",
         ranges=tuple(ranges),
+        skipped=skipped,
     )
 
 
@@ -392,7 +410,7 @@ def _http_failure(exc: urllib.error.HTTPError, url: str, with_token: bool) -> st
             detail = _clean(payload.get("message"))
     except (OSError, ValueError, AttributeError):
         pass
-    text = f"Die GitHub-API antwortet mit HTTP {exc.code} auf {url}"
+    text = f"Die GitHub-API antwortet mit HTTP {exc.code} auf {_clean(url, 300)}"
     if detail:
         text += f" ({detail})"
     headers = exc.headers
@@ -432,13 +450,14 @@ def _get(url: str, token: str | None) -> tuple[bytes, Message]:
             request.add_unredirected_header("Authorization", f"Bearer {token}")
         try:
             with _OPENER.open(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
+                status: object = response.status
                 body: bytes = response.read(MAX_RESPONSE_BYTES + 1)
                 headers: Message = response.headers
         except (OSError, http.client.HTTPException) as exc:
             if isinstance(exc, urllib.error.HTTPError):
                 failure = _http_failure(exc, url, bool(token))
             else:
-                failure = f"Die GitHub-API ist nicht erreichbar ({url}): {_clean(str(exc), 200)}."
+                failure = f"Die GitHub-API ist nicht erreichbar ({_clean(url, 300)}): {_clean(str(exc), 200)}."
             if attempt == attempts or not _may_succeed_on_retry(exc):
                 tried = f" Aufgegeben nach {attempt} Versuchen." if attempt > 1 else ""
                 raise AdvisoryCheckError(failure + tried) from exc
@@ -449,8 +468,14 @@ def _get(url: str, token: str | None) -> tuple[bytes, Message]:
             )
             time.sleep(pause)
             continue
+        if status != 200:
+            raise AdvisoryCheckError(
+                f"Die GitHub-API antwortet mit dem unerwarteten Status {status} auf {_clean(url, 300)}."
+            )
         if len(body) > MAX_RESPONSE_BYTES:
-            raise AdvisoryCheckError(f"Die Antwort der GitHub-API auf {url} ist größer als {MAX_RESPONSE_BYTES} Bytes.")
+            raise AdvisoryCheckError(
+                f"Die Antwort der GitHub-API auf {_clean(url, 300)} ist größer als {MAX_RESPONSE_BYTES} Bytes."
+            )
         return body, headers
 
 
@@ -490,10 +515,11 @@ def fetch_advisories(token: str | None) -> list[Advisory]:
         url = next_url
     else:
         raise AdvisoryCheckError(f"Die Liste der Hinweise endet nach {MAX_PAGES} Seiten nicht.")
-    if not advisories:
+    if len(advisories) < MIN_EXPECTED_ADVISORIES:
         raise AdvisoryCheckError(
-            f"Die GitHub-API lieferte keinen einzigen veröffentlichten Hinweis für {REPOSITORY}. "
-            "Das ist nicht plausibel und gilt nicht als Entwarnung."
+            f"Die GitHub-API lieferte nur {len(advisories)} veröffentlichte Hinweise für {REPOSITORY}; "
+            f"erwartet werden mindestens {MIN_EXPECTED_ADVISORIES}. Die Antwort ist unvollständig und gilt "
+            "nicht als Entwarnung."
         )
     return list(advisories.values())
 
@@ -536,6 +562,7 @@ def evaluate(advisories: Sequence[Advisory], versions: Sequence[CheckedVersion],
             stale.append((review, "betrifft keine geprüfte Version mehr"))
     return Report(
         total=len(advisories),
+        skipped=sum(advisory.skipped for advisory in advisories),
         unreviewed=tuple(finding for ghsa_id, finding in findings.items() if ghsa_id not in valid),
         acknowledged=tuple((finding, valid[ghsa_id]) for ghsa_id, finding in findings.items() if ghsa_id in valid),
         stale=tuple(stale),
@@ -568,6 +595,11 @@ def render(report: Report, versions: Sequence[CheckedVersion]) -> list[str]:
         "Geprüft: " + " und ".join(f"pypdf {version.text} ({version.origin})" for version in versions),
         f"Veröffentlichte Hinweise: {report.total}",
     ]
+    if report.skipped:
+        lines.append(
+            f"Nicht ausgewertet: {_plural(report.skipped, 'Eintrag', 'Einträge')} für das Vorgängerpaket "
+            "PyPDF2 in bekannten Hinweisen von 2023"
+        )
     if report.unreviewed:
         lines += ["", f"Offen ({len(report.unreviewed)}): betreffen {target} und sind nicht bewertet"]
         lines += [_finding_line(finding, versions) for finding in report.unreviewed]
@@ -611,7 +643,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--pypdf-version",
         metavar="VERSION",
-        help="diese Version statt der gesperrten prüfen, zum Beispiel vor einer Anhebung",
+        help="nur diese Version prüfen statt Lock und Untergrenze, zum Beispiel vor einer Anhebung",
     )
     args = parser.parse_args(argv)
     try:
@@ -629,7 +661,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     except Exception:
         # An internal error must end with the exit code of a failed check, not with
         # Python's default exit code 1, which stands for an advisory to assess.
-        traceback.print_exc()
+        for line in traceback.format_exc().splitlines():
+            print(f"| {_clean(line, 500)}", file=sys.stderr)
         print("Prüfung der pypdf-Sicherheitshinweise mit einem unerwarteten Fehler abgebrochen.", file=sys.stderr)
     else:
         return EXIT_FINDINGS if report.unreviewed or report.stale else EXIT_OK

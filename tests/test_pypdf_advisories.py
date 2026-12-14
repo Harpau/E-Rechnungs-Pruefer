@@ -93,8 +93,9 @@ def _review(ghsa_id: str, *, pypdf_version: str = "7.4.0", **changes: str) -> di
 
 
 class _Response:
-    def __init__(self, payload: Any, *, link: str | None = None) -> None:
+    def __init__(self, payload: Any, *, link: str | None = None, status: int = 200) -> None:
         self._body = payload if isinstance(payload, bytes) else json.dumps(payload).encode("utf-8")
+        self.status = status
         self.headers = Message()
         if link is not None:
             self.headers["Link"] = link
@@ -151,6 +152,7 @@ def _run(
     reviewed: tuple[dict[str, str], ...] = (),
     arguments: tuple[str, ...] = (),
     token: str | None = None,
+    minimum: int | None = 1,
 ) -> tuple[int, _Opener]:
     """Run the script against synthetic project files and scripted API answers."""
 
@@ -171,6 +173,8 @@ def _run(
     monkeypatch.setattr(advisories, "PYPROJECT", pyproject)
     monkeypatch.setattr(advisories, "REVIEWED_FILE", reviewed_file)
     monkeypatch.setattr(advisories, "_OPENER", opener)
+    if minimum is not None:
+        monkeypatch.setattr(advisories, "MIN_EXPECTED_ADVISORIES", minimum)
     if token is None:
         monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     else:
@@ -597,30 +601,72 @@ def test_unreadable_version_range_can_be_acknowledged(
     assert "[Versionsbereich nicht auswertbar, gilt als betroffen]" in output.out
 
 
-def test_entries_for_other_distributions_are_ignored_but_misspelled_names_are_not(
+def test_only_the_known_pypdf2_entries_are_skipped_and_every_other_entry_counts_as_pypdf(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    both = _advisory(FIXED_EARLIER, "<= 3.8.1")
-    both["vulnerabilities"].append(
+    open_ended, unreadable = sorted(advisories.PYPDF2_ADVISORIES)
+    known = _advisory(open_ended, "<= 3.8.1", summary="Known PyPDF2 advisory")
+    known["vulnerabilities"].append(
         {"package": {"ecosystem": "pip", "name": "PyPDF2"}, "vulnerable_version_range": ">=2.2.0"}
     )
     page = [
-        both,
-        _advisory("GHSA-test-aaaa-0004", "PyPDF2==2.10.5", package="PyPDF2"),
-        _advisory("GHSA-test-aaaa-0005", "< 7.4.1", package="pypi", summary="Misspelled package name"),
-        _advisory("GHSA-test-aaaa-0006", "< 7.4.1", package=None, summary="No package name"),
-        _advisory("GHSA-test-aaaa-0007", "< 7.4.1", package="PyPDF", summary="Other spelling"),
+        known,
+        _advisory(unreadable, "PyPDF2==2.10.5", package="PyPDF2", summary="Known PyPDF2 advisory"),
+        # The same entries in any other advisory are not trusted to mean another distribution.
+        _advisory("GHSA-test-aaaa-0004", ">=2.2.0", package="PyPDF2", summary="New entry named PyPDF2"),
+        _advisory("GHSA-test-aaaa-0005", "PyPDF2==2.10.5", package="PyPDF2", summary="New unreadable entry"),
+        _advisory("GHSA-test-aaaa-0006", "< 7.4.1", package="pypi", summary="Misspelled package name"),
+        _advisory("GHSA-test-aaaa-0007", "< 7.4.1", package=None, summary="No package name"),
+        _advisory("GHSA-test-aaaa-0008", "<=1.27.8", package="PyPDF2", summary="Range below the locked version"),
     ]
 
     exit_code, _ = _run(tmp_path, monkeypatch, _Response(page))
 
     output = capsys.readouterr()
     assert exit_code == advisories.EXIT_FINDINGS
-    assert "Offen (3)" in output.out
-    for summary in ("Misspelled package name", "No package name", "Other spelling"):
+    assert "Nicht ausgewertet: 2 Einträge für das Vorgängerpaket PyPDF2 in bekannten Hinweisen von 2023" in output.out
+    assert "Offen (4)" in output.out
+    for summary in ("New entry named PyPDF2", "New unreadable entry", "Misspelled package name", "No package name"):
         assert summary in output.out
-    assert FIXED_EARLIER not in output.out
-    assert "GHSA-test-aaaa-0004" not in output.out
+    assert "Known PyPDF2 advisory" not in output.out
+    assert "Range below the locked version" not in output.out
+
+
+def test_known_pypdf2_advisory_is_still_evaluated_for_its_other_entries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    known = _advisory(sorted(advisories.PYPDF2_ADVISORIES)[0], "< 7.4.1", summary="Known advisory, other entry")
+    known["vulnerabilities"].append(
+        {"package": {"ecosystem": "pip", "name": "PyPDF2"}, "vulnerable_version_range": ">=2.2.0"}
+    )
+
+    exit_code, _ = _run(tmp_path, monkeypatch, _Response([known]))
+
+    output = capsys.readouterr()
+    assert exit_code == advisories.EXIT_FINDINGS
+    assert "Nicht ausgewertet: 1 Eintrag für das Vorgängerpaket PyPDF2" in output.out
+    assert "< 7.4.1  Known advisory, other entry" in output.out
+    assert ">=2.2.0" not in output.out
+
+
+def test_implausibly_short_advisory_list_is_a_technical_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert advisories.MIN_EXPECTED_ADVISORIES == 80
+    records = [_advisory(f"GHSA-test-aaaa-{index:04d}", "< 7.4.0") for index in range(1, 81)]
+
+    exit_code, _ = _run(tmp_path, monkeypatch, _Response(records[:79]), minimum=None)
+
+    output = capsys.readouterr()
+    assert exit_code == advisories.EXIT_ERROR
+    assert output.out == ""
+    assert "lieferte nur 79 veröffentlichte Hinweise für py-pdf/pypdf; erwartet werden mindestens 80." in output.err
+    assert "gilt nicht als Entwarnung" in output.err
+
+    exit_code, _ = _run(tmp_path, monkeypatch, _Response(records), minimum=None)
+
+    assert exit_code == advisories.EXIT_OK
+    assert "Veröffentlichte Hinweise: 80" in capsys.readouterr().out
 
 
 def test_advisory_with_one_range_per_release_line_is_matched_by_any_of_them(
@@ -660,6 +706,24 @@ def test_advisory_that_only_affects_the_lower_bound_is_reported_with_its_origin(
     assert FIXED_EARLIER not in output.out
 
 
+def test_advisory_that_only_affects_the_lower_bound_can_be_acknowledged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    exit_code, _ = _run(
+        tmp_path,
+        monkeypatch,
+        _Response([_advisory(AFFECTING, "< 7.2.0")]),
+        lower_bound="7.1.0",
+        reviewed=(_review(AFFECTING),),
+    )
+
+    output = capsys.readouterr()
+    assert exit_code == advisories.EXIT_OK
+    assert "Quittiert (1)" in output.out
+    assert "[betrifft 7.1.0 (Untergrenze aus pyproject.toml)]" in output.out
+    assert "Veraltete Quittungen" not in output.out
+
+
 def test_another_version_can_be_checked_before_raising_pypdf(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -684,7 +748,7 @@ def test_another_version_can_be_checked_before_raising_pypdf(
 def test_text_from_the_api_is_printed_as_one_harmless_line(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    summary = "Erste Zeile\r\n::error::Zweite Zeile\x1b[31m‮" + "x" * 500
+    summary = "Erste Zeile\r\n::error::Zweite Zeile ##[add-mask]GHSA \x1b[31m\u202e" + "x" * 500
     record = _advisory(AFFECTING, "< 7.4.1\n::warning::Bereich", summary=summary, published="kein Datum\n::notice::")
 
     exit_code, _ = _run(tmp_path, monkeypatch, _Response([record]))
@@ -693,12 +757,30 @@ def test_text_from_the_api_is_printed_as_one_harmless_line(
     assert exit_code == advisories.EXIT_FINDINGS
     finding = next(line for line in output.out.splitlines() if AFFECTING in line)
     assert finding.startswith(
-        f"  {AFFECTING}  ohne Datum  < 7.4.1 ::warning::Bereich  Erste Zeile ::error::Zweite Zeile"
+        f"  {AFFECTING}  ohne Datum  < 7.4.1 : :warning: :Bereich  "
+        "Erste Zeile : :error: :Zweite Zeile ## [add-mask]GHSA [31m xxx"
     )
     assert finding.endswith("xxx...  [Versionsbereich nicht auswertbar, gilt als betroffen]")
     assert len(finding) < 400
-    assert not any(line.startswith("::") for line in output.out.splitlines())
+    # The runner reads "::command::" at the start of a line and "##[command]" anywhere in it.
+    assert "::" not in output.out
+    assert "##[" not in output.out
     assert all(character.isprintable() for line in output.out.splitlines() for character in line)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("::error::x", ": :error: :x"),
+        (":::", ": : :"),
+        ("std::vector", "std: :vector"),
+        ("##[add-mask]x", "## [add-mask]x"),
+        ("###[group]x", "### [group]x"),
+        ("https://example.test/a#b[c]", "https://example.test/a#b[c]"),
+    ],
+)
+def test_log_command_markers_are_broken_up(text: str, expected: str) -> None:
+    assert advisories._clean(text) == expected
 
 
 def test_all_pages_are_read_and_requests_carry_the_expected_headers(
@@ -879,7 +961,8 @@ def test_temporary_api_error_followed_by_an_answer_does_not_fail_the_run(
         ((_Response(b"<html>kein JSON</html>"),), "kein gültiges JSON"),
         ((_Response(b"\xff\xfe"),), "kein gültiges JSON"),
         ((_Response({"message": "Not Found"}),), "keine Liste von Hinweisen"),
-        ((_Response([]),), "keinen einzigen veröffentlichten Hinweis"),
+        ((_Response([]),), "lieferte nur 0 veröffentlichte Hinweise"),
+        ((_Response([_advisory(FIXED_EARLIER, "< 7.4.0")], status=206),), "unerwarteten Status 206"),
         ((_Response(["GHSA-test-aaaa-0001"]),), "kein Objekt"),
         ((_Response([{"summary": "ohne Kennung"}]),), "ohne gültige GHSA-Kennung"),
         ((_Response([_advisory("GHSA-test\n::error::", "< 7.4.1")]),), "ohne gültige GHSA-Kennung"),
@@ -942,7 +1025,7 @@ def test_unexpected_api_answers_are_technical_failures(
     assert output.out == ""
     assert message in output.err
     assert "Er sagt nichts darüber aus, ob Hinweise vorliegen." in output.err
-    assert not any(line.startswith("::") for line in output.err.splitlines())
+    assert not any(line.lstrip().startswith("::") for line in output.err.splitlines())
 
 
 def test_oversized_and_endless_answers_are_technical_failures(
@@ -996,7 +1079,7 @@ def test_internal_error_ends_with_the_exit_code_of_a_failed_check(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     def broken(*arguments: object) -> None:
-        raise RuntimeError("synthetischer interner Fehler")
+        raise RuntimeError("synthetischer interner Fehler\n::error::Folgezeile ##[add-mask]GHSA")
 
     monkeypatch.setattr(advisories, "evaluate", broken)
 
@@ -1005,7 +1088,10 @@ def test_internal_error_ends_with_the_exit_code_of_a_failed_check(
     output = capsys.readouterr()
     assert exit_code == advisories.EXIT_ERROR
     assert output.out == ""
-    assert "RuntimeError: synthetischer interner Fehler" in output.err
+    assert "| RuntimeError: synthetischer interner Fehler" in output.err
+    assert "| : :error: :Folgezeile ## [add-mask]GHSA" in output.err
+    assert "::" not in output.err
+    assert "##[" not in output.err
     assert "mit einem unerwarteten Fehler abgebrochen" in output.err
     assert "Er sagt nichts darüber aus, ob Hinweise vorliegen." in output.err
 
