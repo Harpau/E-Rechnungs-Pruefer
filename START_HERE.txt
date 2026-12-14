@@ -1,4 +1,4 @@
-E-RECHNUNGS-VIEWER & PRUEFER 2.2.1
+E-RECHNUNGS-VIEWER & PRUEFER 2.2.2
 ====================================
 
 WAS DIE ANWENDUNG MACHT
@@ -11,21 +11,29 @@ werden nicht per OCR rekonstruiert.
 Die interne Pruefung ist eine transparente Vorpruefung. Sie ersetzt weder die
 optionale offizielle KoSIT-Pruefung noch Steuer- oder Rechtsberatung.
 
-NEU IN 2.2.1: PDF-BIBLIOTHEK PYPDF 7
-------------------------------------
-Hybrid-PDFs werden jetzt mit pypdf 7.1.0 gelesen (bisher Reihe 6). Die
+NEU IN 2.2.2: SICHERHEITSAKTUALISIERUNG DER PDF-BIBLIOTHEK
+----------------------------------------------------------
+Hybrid-PDFs werden jetzt mit pypdf 7.4.0 gelesen (bisher 7.1.0). Die
 Windows-Installer enthalten diese Version; Quell- und Containerinstallationen
-verlangen pypdf ab 7.1.0 und unter 8.
+verlangen pypdf ab 7.4.0 und unter 8.
 
-Geaendertes Verhalten: Ein Anhangsname, der nach PDF 2.0 als UTF-8-Text mit
-vorangestellter Byte-Order-Mark gespeichert ist, wird jetzt unverfaelscht
-gelesen. Bisher standen drei Fremdzeichen vor dem Namen, sodass zum Beispiel
-factur-x.xml nicht als bekannter Rechnungsname galt und bei mehreren
-XML-Anhaengen ein anderer Anhang als Rechnung ausgewaehlt werden konnte.
+Anlass: Das pypdf-Projekt hat dreizehn Sicherheitshinweise veroeffentlicht,
+die pypdf 7.1.0 betreffen. Eine praeparierte PDF kann danach uebermaessig viel
+Arbeitsspeicher belegen. Vier Hinweise betreffen das Oeffnen einer PDF und das
+Lesen eingebetteter Dateien, also den Weg jeder hochgeladenen Hybrid-PDF.
+Moegliche Folge ist ein stark wachsender oder abbrechender Prozess, kein
+Abfluss von Rechnungsdaten. Wer PDFs von Dritten prueft, sollte aktualisieren.
+
+Geaendertes Verhalten: Anhaenge, die im Namensbaum der PDF unter einem
+Zwischenknoten liegen, werden jetzt gefunden. Bisher wurde eine solche
+Hybrid-PDF als Sicht-PDF abgelehnt. Lag daneben ein weiterer XML-Anhang
+direkt unter der Wurzel, wurde dieser ohne Hinweis als Rechnung ausgewaehlt;
+jetzt gilt der Vorrang bekannter Rechnungsnamen ueber den ganzen Baum.
 
 Update im Quellbetrieb: Die Startskripte installieren Abhaengigkeiten nur,
-wenn ein Import fehlschlaegt. Eine vorhandene .venv behaelt deshalb pypdf 6,
-bis die Abhaengigkeiten dort einmalig neu installiert werden:
+wenn ein Import fehlschlaegt. Eine vorhandene .venv behaelt deshalb ihre
+bisherige pypdf-Version, bis die Abhaengigkeiten dort einmalig neu
+installiert werden:
 
    .venv\Scripts\python -m pip install -r requirements.txt
 
@@ -33,6 +41,15 @@ Unter Linux oder macOS lautet der Pfad .venv/bin/python. Die Windows-
 Installer und ein neu gebautes Container-Image brauchen diesen Schritt nicht.
 
 Details: CHANGELOG.md
+
+PDF-BIBLIOTHEK PYPDF 7 (SEIT 2.2.1)
+-----------------------------------
+Seit 2.2.1 liest die Anwendung Hybrid-PDFs mit der pypdf-Reihe 7 (davor
+Reihe 6). Ein Anhangsname, der nach PDF 2.0 als UTF-8-Text mit
+vorangestellter Byte-Order-Mark gespeichert ist, wird seitdem unverfaelscht
+gelesen. Davor standen drei Fremdzeichen vor dem Namen, sodass zum Beispiel
+factur-x.xml nicht als bekannter Rechnungsname galt und bei mehreren
+XML-Anhaengen ein anderer Anhang als Rechnung ausgewaehlt werden konnte.
 
 NEU IN 2.2.0: GEBUNDENE OFFIZIELLE PRUEFUNG VON XRECHNUNG UND EN 16931
 ----------------------------------------------------------------------

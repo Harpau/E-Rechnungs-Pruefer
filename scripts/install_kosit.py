@@ -38,7 +38,7 @@ REQUIRED_STANDARDS = (
     "facturx_extended",
     "facturx_extended_source",
 )
-USER_AGENT = "e-rechnung-pruefer-kosit-installer/2.2.1"
+USER_AGENT = "e-rechnung-pruefer-kosit-installer/2.2.2"
 
 
 class InstallError(RuntimeError):

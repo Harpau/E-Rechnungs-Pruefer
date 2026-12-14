@@ -42,9 +42,12 @@ Uploadgröße, XML-Strukturposten, technische Zeilenanzahl, technische Tabellenz
 begrenzt. Der XML-Preflight greift vor dem vollständigen Baumaufbau; die technische Pfadbildung arbeitet linear,
 und Namespacezeilen teilen sich dasselbe Zeilenbudget. Bei Hybrid-PDFs gilt `MAX_UPLOAD_BYTES` sowohl für die
 ausgewählte Rechnungs-XML als auch für die Summe der dekodierten Anhänge; zusätzlich werden höchstens 100
-eingebettete Dateien verarbeitet. Das Dekompressionslimit von pypdf 7 bildet eine weitere Obergrenze. Da solche
-Prüfungen nicht jede Speicherallokation vor dem ersten Parsercallback verhindern können, sind für den
-Netzwerkbetrieb weiterhin Prozess-, Speicher- und Parallelitätslimits notwendig.
+eingebettete Dateien verarbeitet. Das Dekompressionslimit von pypdf 7 bildet eine weitere Obergrenze. pypdf liest
+die Querverweisstruktur einer PDF, bevor die Anhangsgrenzen der Anwendung greifen; dafür gelten allein die
+Begrenzungen der Bibliothek. Die Mindestversion von pypdf ist deshalb Teil dieser Kontrolle; ein Schutztest hält
+Untergrenze und Windows-Lock fest. Da solche Prüfungen nicht jede Speicherallokation vor dem ersten
+Parsercallback verhindern können, sind für den Netzwerkbetrieb weiterhin Prozess-, Speicher- und
+Parallelitätslimits notwendig.
 
 ### Cross-Site Scripting
 

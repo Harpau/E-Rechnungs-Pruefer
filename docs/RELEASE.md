@@ -41,6 +41,22 @@ python -m pip_audit --strict --disable-pip --require-hashes \
 Der Projektmodus prüft die in `pyproject.toml` deklarierten Fremdabhängigkeiten, ohne das lokal editierbar
 installierte und nicht auf PyPI veröffentlichte Projekt selbst als externe Distribution zu behandeln.
 
+`pip-audit` und Dependabot lesen die PyPI-Auditdaten beziehungsweise die GitHub Advisory Database. Das
+pypdf-Projekt veröffentlicht Sicherheitshinweise zuerst als Repository-Advisories; bis sie in diesen Datenbanken
+erscheinen, können Wochen vergehen. pypdf verarbeitet hochgeladene und damit nicht vertrauenswürdige PDFs.
+Deshalb zusätzlich die Hinweise des Projekts mit der in `packaging/windows/requirements-release.txt` gesperrten
+pypdf-Version vergleichen:
+
+```sh
+gh api 'repos/py-pdf/pypdf/security-advisories?per_page=30&sort=published&direction=desc' \
+  --jq '.[] | "\(.published_at[0:10]) \(.ghsa_id) \(.vulnerabilities[0].vulnerable_version_range) \(.summary)"'
+```
+
+Ein Hinweis, dessen betroffener Versionsbereich die gesperrte Version einschließt, wird vor dem Tag bewertet:
+Liegt die beschriebene Funktion auf dem Lesepfad von `app/source.py` (Öffnen der PDF, eingebettete Dateien,
+Seitenzahl), wird pypdf vor dem Release angehoben; andernfalls nennt das Änderungsprotokoll den Hinweis und die
+Begründung.
+
 Die anonymisierten CII-/UBL-Beispiele und die Hybrid-PDF sind durch die Regressionstests abgedeckt. Eine
 zusätzliche manuelle Sichtprüfung ist nur erforderlich, wenn eine Änderung ein visuelles Verhalten einführt,
 das nicht sinnvoll automatisiert prüfbar ist, oder wenn ein konkreter automatisierter Befund eine Sichtprüfung
@@ -285,8 +301,8 @@ Befund kann durch dokumentierte Einzelentscheidung als nicht blockierend eingest
 Best-Effort-Kompatibilität entsteht keine vollständige Supportzusage.
 
 Unter Windows 11 verbleiben zwei fokussierte Upgrades von der unmittelbar vorher veröffentlichten Patchversion
-derselben Release-Linie. Für 2.2.1 sind das die unveränderten, veröffentlichten und signierten
-2.2.0-Produktinstaller als Baseline auf zwei getrennten Snapshots:
+derselben Release-Linie. Für 2.2.2 sind das die unveränderten, veröffentlichten und signierten
+2.2.1-Produktinstaller als Baseline auf zwei getrennten Snapshots:
 
 1. Beim Desktop-Upgrade bleibt ein Alt-Tab mit warmem Cache geöffnet. Es muss kontrolliert mit
    `403 desktop_session_error` oder `409 ui_version_mismatch` samt Wiederöffnungshinweis enden. Ein neues
@@ -301,7 +317,7 @@ Folgende Prüfungen sind **nur bei den jeweils genannten Auslösern** verpflicht
 nur die ausdrücklich mit „neue Minor-Version“ markierten Punkte aus:
 
 - Upgrade von der ältesten noch unterstützten Ausgangsversion bei Änderungen an Migration,
-  Altzustandserkennung oder unterstützten Upgradepfaden sowie für eine neue Minor-Version; für 2.2.1 wäre die
+  Altzustandserkennung oder unterstützten Upgradepfaden sowie für eine neue Minor-Version; für 2.2.2 wäre die
   historische Ausgangsversion 1.5.0, der Lauf wird aber nicht ausgelöst;
 - tatsächlicher Windows-Neustart und Dienststart vor Anmeldung bei Änderungen an SCM-, Dienststart- oder
   Dienstinstallerlogik sowie für eine neue Minor-Version;
