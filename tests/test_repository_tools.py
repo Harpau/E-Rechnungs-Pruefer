@@ -131,6 +131,7 @@ def test_repository_release_artifact_inventory_contains_required_runtime_and_sup
         "app/presentation_contract.json",
         "packaging/kosit/components.lock.json",
         "packaging/kosit/facturx-extended/scenarios.xml",
+        "packaging/kosit/facturx-source-reviewed.json",
         "packaging/pypdf-advisories-reviewed.json",
         "docs/acceptance-templates/acceptance-plan.json",
         "docs/acceptance-templates/ui-task.json",
@@ -169,6 +170,24 @@ def test_dependency_audit_uses_strict_local_project_mode():
     assert "python -m pip_audit --strict --disable-pip --require-hashes" in workflow
     assert "-r packaging/windows/requirements-release.txt" in workflow
     assert "--ignore-vuln" not in workflow
+
+
+def test_dependency_audit_checks_the_facturx_source_repository_for_a_new_state():
+    workflow = (PROJECT_ROOT / ".github" / "workflows" / "dependency-audit.yml").read_text(encoding="utf-8")
+    step_start = workflow.index("      - name: Check Factur-X source repository for a new state\n")
+    step_end = workflow.index("      - name: Check pypdf repository advisories\n")
+    step = workflow[step_start:step_end]
+
+    # After the pip-audit steps and independent of their result; nothing may swallow its exit code.
+    assert step_start > workflow.index("-r packaging/windows/requirements-release.txt")
+    assert step.count("      - ") == 1
+    assert "        if: ${{ !cancelled() }}\n" in step
+    assert "        timeout-minutes: 5\n" in step
+    assert "        run: python scripts/check_facturx_source.py\n" in step
+    assert "|" not in step
+    assert "          GITHUB_TOKEN: ${{ github.token }}\n" in step
+    assert (PROJECT_ROOT / "scripts" / "check_facturx_source.py").is_file()
+    assert (PROJECT_ROOT / "packaging" / "kosit" / "facturx-source-reviewed.json").is_file()
 
 
 def test_dependency_audit_checks_pypdf_repository_advisories_with_read_only_permissions():

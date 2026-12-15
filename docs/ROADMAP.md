@@ -27,7 +27,9 @@ Diese Liste ist unverbindlich und priorisiert nachvollziehbare, getestete Erweit
 
 ## Kurzfristig
 
-- Übernahme von Factur-X 1.10 / ZUGFeRD 2.6, sobald veröffentlicht: neuer Dateisatz in beiden Sperrdateien und in
+- Übernahme von Factur-X 1.10 / ZUGFeRD 2.6 (veröffentlicht am 2026-12-08, gültig ab 2027-01-04), sobald FNFE-MPE die
+  Artefakte im gebundenen Repository `fnfempe/France_RFE` veröffentlicht; die wöchentliche Abhängigkeitsprüfung
+  meldet einen neuen Stand dort: neuer Dateisatz in beiden Sperrdateien und in
   `app/official_rulesets.py`, Aktualisierung der Regeln mit bekannter Abweichung (`KOSIT-RULE-NOTICE`) und der Dokumentation
 - weitere anonymisierte Steuer- und Gutschriftregressionen
 - bessere UI-Filter für KoSIT- und interne Befunde

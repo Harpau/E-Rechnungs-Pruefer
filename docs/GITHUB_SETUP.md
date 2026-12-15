@@ -78,6 +78,27 @@ Der Schritt schlägt fehl, wenn
 
 Bewertung und Quittierung beschreibt [`RELEASE.md`](RELEASE.md), Abschnitt 2.
 
+Der Schritt „Check Factur-X source repository for a new state“ ruft `scripts/check_facturx_source.py` auf. Die
+Prüfdateien von Factur-X EXTENDED sind an einen Commit des FNFE-MPE-Repositorys gebunden
+(`packaging/kosit/components.lock.json`); ein neuerer Regelstand kann erst übernommen werden, wenn er dort
+veröffentlicht ist. Das Skript liest über die GitHub-REST-API die Tags und den Stand des Standardzweigs dieses
+Repositorys, wie der pypdf-Schritt ohne zusätzliche Berechtigung. Der Schritt schlägt fehl, wenn
+
+- ein Tag erscheint, der weder gebunden noch in `packaging/kosit/facturx-source-reviewed.json` bewertet ist, oder
+  der Standardzweig auf einem anderen als dem bewerteten Commit steht (Rückgabewert 1),
+- der gebundene oder ein bewerteter Tag auf einen anderen Commit zeigt oder nicht mehr existiert (Rückgabewert 1)
+  oder
+- die Prüfung selbst scheitert (Rückgabewert 2). Ein solcher Lauf sagt nichts über den Stand aus und wird
+  wiederholt.
+
+Bei Rückgabewert 1 wird geprüft, ob der neue Stand einen neuen Regelstand von Factur-X EXTENDED enthält. Danach wird
+er in `packaging/kosit/facturx-source-reviewed.json` festgehalten: ein nicht verwendeter Tag unter `tags` mit Commit,
+Bewertung („älter als der gebundene Stand“ oder „nicht übernommen“), Begründung und Datum, der Stand des
+Standardzweigs unter `default_branch_head`. Wird ein neuer Tag übernommen, steht er in beiden Sperrdateien und nicht
+in dieser Datei; der bisher gebundene Tag wird dann als „älter als der gebundene Stand“ eingetragen. Die Datei
+steuert nur diese Meldung. Welche Dateien installiert und geprüft werden, legen weiterhin allein die Sperrdateien
+mit Commit und SHA-256 fest.
+
 Ein fehlgeschlagener geplanter Lauf fällt nur auf, wenn jemand benachrichtigt wird: GitHub benachrichtigt das
 Konto, das die `cron`-Zeile des Workflows zuletzt geändert hat, sofern dieses Konto Benachrichtigungen für
 GitHub Actions aktiviert hat. In einem öffentlichen Repository deaktiviert GitHub geplante Workflows außerdem,
