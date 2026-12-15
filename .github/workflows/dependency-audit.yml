@@ -27,3 +27,13 @@ jobs:
         run: >-
           python -m pip_audit --strict --disable-pip --require-hashes
           -r packaging/windows/requirements-release.txt
+      # pip-audit reads the PyPI advisory data; the pypdf project publishes its advisories
+      # as repository advisories first. The script only uses the standard library, so it
+      # also runs when an earlier step failed. The token is used for the request limit;
+      # published advisories of a public repository need no permission.
+      - name: Check pypdf repository advisories
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python scripts/check_pypdf_advisories.py

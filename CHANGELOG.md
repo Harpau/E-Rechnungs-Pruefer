@@ -4,6 +4,32 @@ Alle wesentlichen Änderungen werden in diesem Dokument festgehalten. Das Projek
 
 ## Unveröffentlicht
 
+### Abhängigkeitsprüfung
+
+- Neuer Abgleich der pypdf-Version mit den Sicherheitshinweisen des pypdf-Projekts:
+  `scripts/check_pypdf_advisories.py` liest die veröffentlichten Repository-Advisories von `py-pdf/pypdf` über die
+  GitHub-REST-API und meldet jeden Hinweis, dessen betroffener Versionsbereich die im Windows-Release-Lock
+  gesperrte Version oder die Untergrenze aus `pyproject.toml` einschließt. Das pypdf-Projekt veröffentlicht seine
+  Hinweise zuerst dort; in der GitHub Advisory Database und in den PyPI-Auditdaten, aus denen Dependabot und
+  `pip-audit` lesen, können sie wochenlang fehlen. Der Workflow `dependency-audit.yml` führt den Abgleich
+  wöchentlich und bei manuellem Start als zusätzlichen Schritt aus; er benötigt weiterhin nur `contents: read`
+  und keine eigens angelegten Secrets. Die Anwendung und ihre Abhängigkeiten ändern sich dadurch nicht.
+- Hinweise, die den Lesepfad von `app/source.py` nicht betreffen, werden nach der Bewertung in
+  `packaging/pypdf-advisories-reviewed.json` mit Begründung, Datum und bewerteter pypdf-Version quittiert. Ein
+  Hinweis ohne Quittung, eine Quittung für eine andere als die gesperrte Version und eine Quittung, deren Hinweis
+  keine geprüfte Version mehr betrifft, lassen den Lauf fehlschlagen. Ein Test im lokalen Gate verlangt, dass alle
+  Quittungen zur gesperrten Version gehören; eine Anhebung von pypdf kann die Datei damit nicht veralten lassen.
+  In `docs/RELEASE.md` ersetzt das Skript die mit 2.2.2 eingeführte manuelle Abfrage; die Bewertungsregel bleibt
+  und ist um die Quittung ergänzt.
+- Ein Versionsbereich, der keine der von GitHub dokumentierten Formen hat, und eine fehlende Versionsangabe
+  gelten als betroffen. Der Paketname eines Eintrags entscheidet nicht: Auch ein Eintrag mit fehlendem oder
+  falschem Namen wird wie pypdf ausgewertet; übergangen werden nur die PyPDF2-Einträge zweier bekannter Hinweise
+  von 2023. Netzwerk- und API-Fehler, unerwartete Antworten und eine Hinweisliste mit weniger als 80 Einträgen
+  (am 2026-12-14 waren es 91) beenden den Lauf mit eigenem Rückgabewert als technischen Fehler und nie als
+  „keine Hinweise“. Vorübergehende Fehler werden nach der Regel der Komponenten-Downloads bis zu drei Mal
+  wiederholt. Text aus den Hinweisen wird vor der Ausgabe auf eine druckbare Zeile reduziert, in der die
+  Kommando-Schreibweisen des Actions-Protokolls aufgebrochen sind.
+
 ## 2.2.2 – 2026-12-15
 
 ### Sicherheitsaktualisierung: pypdf 7.4.0 (Quell-, Container- und Windows-Installationen)

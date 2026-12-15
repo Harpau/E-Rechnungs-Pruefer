@@ -47,11 +47,42 @@ Enthaltene Workflows:
 
 - `ci.yml`: Lint, Format, Typen, Coverage, Python-Matrix, beide Windows-x64-Installer samt Installationstests und Docker-Build
 - `codeql.yml`: statische Sicherheitsanalyse für Python und JavaScript
-- `dependency-audit.yml`: regelmäßige Prüfung der Python-Abhängigkeiten
+- `dependency-audit.yml`: wöchentliche Prüfung der Python-Abhängigkeiten mit `pip-audit` und Abgleich der
+  gesperrten pypdf-Version mit den Sicherheitshinweisen des pypdf-Projekts
 - `release.yml`: Tagprüfung, Quellartefakte, beide signierten Windows-x64-Installer, Windows-Binaries-ZIP,
   Prüfsummen und einen bewusst unveröffentlicht bleibenden GitHub-Release-Draft
 
 Für Releases benötigt der Workflow Schreibrechte auf `contents`. Diese werden nur im Release-Job angefordert.
+
+### Wöchentliche Abhängigkeitsprüfung
+
+`dependency-audit.yml` läuft dienstags um 05:31 UTC und lässt sich unter **Actions → Dependency audit → Run
+workflow** manuell starten. Der Workflow benötigt nur `contents: read` und keine eigens angelegten Secrets.
+
+Die beiden `pip-audit`-Schritte lesen die PyPI-Auditdaten. Der Schritt „Check pypdf repository advisories“ ruft
+zusätzlich `scripts/check_pypdf_advisories.py` auf, weil das pypdf-Projekt Sicherheitshinweise zuerst als
+Repository-Advisories veröffentlicht und sie in den PyPI-Auditdaten und in der GitHub Advisory Database
+wochenlang fehlen können. Das Skript liest die veröffentlichten Hinweise von `py-pdf/pypdf` über die
+GitHub-REST-API. Veröffentlichte Hinweise eines öffentlichen Repositorys sind ohne Anmeldung und ohne
+zusätzliche Berechtigung lesbar; der Schritt übergibt das Standard-`GITHUB_TOKEN` nur, damit statt des Limits
+von 60 Anfragen je Stunde und IP-Adresse das Limit von 1.000 Anfragen je Stunde und Repository gilt. Der Schritt
+läuft auch dann, wenn ein `pip-audit`-Schritt davor fehlgeschlagen ist.
+
+Der Schritt schlägt fehl, wenn
+
+- ein Hinweis die gesperrte pypdf-Version oder die Untergrenze aus `pyproject.toml` betrifft und nicht in
+  `packaging/pypdf-advisories-reviewed.json` quittiert ist (Rückgabewert 1),
+- eine Quittung veraltet ist (Rückgabewert 1) oder
+- die Prüfung selbst scheitert, etwa wegen eines Netzwerk- oder API-Fehlers (Rückgabewert 2). Ein solcher Lauf
+  sagt nichts über die Hinweise aus und wird wiederholt.
+
+Bewertung und Quittierung beschreibt [`RELEASE.md`](RELEASE.md), Abschnitt 2.
+
+Ein fehlgeschlagener geplanter Lauf fällt nur auf, wenn jemand benachrichtigt wird: GitHub benachrichtigt das
+Konto, das die `cron`-Zeile des Workflows zuletzt geändert hat, sofern dieses Konto Benachrichtigungen für
+GitHub Actions aktiviert hat. In einem öffentlichen Repository deaktiviert GitHub geplante Workflows außerdem,
+wenn 60 Tage lang keine Repository-Aktivität stattgefunden hat; der Workflow muss dann unter **Actions** wieder
+aktiviert werden.
 
 ### Geschützte Signing-Umgebung
 
