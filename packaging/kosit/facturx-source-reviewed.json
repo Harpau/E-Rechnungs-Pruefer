@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "repository": "fnfempe/France_RFE",
+  "default_branch_head": {
+    "commit": "97ba0f3d4ef2abed5780e9490d5c3a2be832ab1d",
+    "note": "Entspricht dem Tag v1.4.0.04. Der Ordner FNFE_RFE_INVOICE/Factur-X/EXTENDED enthält weiterhin die Dateien von Factur-X 1.09.2; Factur-X 1.10 ist dort nicht veröffentlicht.",
+    "reviewed_on": "2026-12-15"
+  },
+  "tags": [
+    {
+      "tag": "FNFE_RFE_INVOICE_1.4.0",
+      "commit": "dd9a555871937519ed986f0d569614c80b0015bd",
+      "assessment": "älter als der gebundene Stand",
+      "reason": "Am 2026-07-08 veröffentlicht, vor dem gebundenen Tag v1.4.0.03 vom 2026-08-04.",
+      "reviewed_on": "2026-12-15"
+    },
+    {
+      "tag": "v1.4.0.01",
+      "commit": "8ed19802257bb9191d5c50b46511f2ddcb0c5b52",
+      "assessment": "älter als der gebundene Stand",
+      "reason": "Am 2026-07-10 veröffentlicht, vor dem gebundenen Tag v1.4.0.03 vom 2026-08-04.",
+      "reviewed_on": "2026-12-15"
+    },
+    {
+      "tag": "v1.4.0.02",
+      "commit": "e9520ce398cc99bed4bab493773a494af8ca5aff",
+      "assessment": "älter als der gebundene Stand",
+      "reason": "Am 2026-07-14 veröffentlicht, vor dem gebundenen Tag v1.4.0.03 vom 2026-08-04.",
+      "reviewed_on": "2026-12-15"
+    },
+    {
+      "tag": "v1.4.0.04",
+      "commit": "97ba0f3d4ef2abed5780e9490d5c3a2be832ab1d",
+      "assessment": "nicht übernommen",
+      "reason": "Hotfix fix-FR04 vom 2026-09-04 für Frankreich, weiterhin Factur-X 1.09.2. Er wird nicht verwendet, siehe docs/VALIDATION.md, Abschnitt „Regelstand“.",
+      "reviewed_on": "2026-12-15"
+    }
+  ]
+}

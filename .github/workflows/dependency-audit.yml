@@ -27,6 +27,16 @@ jobs:
         run: >-
           python -m pip_audit --strict --disable-pip --require-hashes
           -r packaging/windows/requirements-release.txt
+      # The Factur-X EXTENDED artefacts are bound to one commit of the FNFE-MPE repository.
+      # The step fails as soon as that repository shows a tag or a default-branch head that
+      # is not assessed in packaging/kosit/facturx-source-reviewed.json, so that a newer rule
+      # release is noticed. It only uses the standard library and reads public data.
+      - name: Check Factur-X source repository for a new state
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python scripts/check_facturx_source.py
       # pip-audit reads the PyPI advisory data; the pypdf project publishes its advisories
       # as repository advisories first. The script only uses the standard library, so it
       # also runs when an earlier step failed. The token is used for the request limit;

@@ -29,6 +29,14 @@ Alle wesentlichen Änderungen werden in diesem Dokument festgehalten. Das Projek
   „keine Hinweise“. Vorübergehende Fehler werden nach der Regel der Komponenten-Downloads bis zu drei Mal
   wiederholt. Text aus den Hinweisen wird vor der Ausgabe auf eine druckbare Zeile reduziert, in der die
   Kommando-Schreibweisen des Actions-Protokolls aufgebrochen sind.
+- Neue Meldung für einen neuen Stand der Factur-X-Quelle: `scripts/check_facturx_source.py` liest die Tags und den
+  Standardzweig des FNFE-MPE-Repositorys, an dessen Commit die Prüfdateien von Factur-X EXTENDED gebunden sind. Der
+  wöchentliche Lauf von `dependency-audit.yml` schlägt fehl, sobald dort ein Tag oder ein Stand des Standardzweigs
+  erscheint, der nicht in `packaging/kosit/facturx-source-reviewed.json` bewertet ist, oder sobald der gebundene
+  oder ein bewerteter Tag auf einen anderen Commit zeigt. So fällt auf, wenn FNFE-MPE dort Factur-X 1.10
+  veröffentlicht. Netzwerk- und API-Fehler beenden den Schritt mit eigenem Rückgabewert als technischen Fehler und
+  nie als „nichts Neues“. Die Anwendung, ihre Abhängigkeiten und die gebundenen Prüfdateien ändern sich dadurch
+  nicht.
 
 ## 2.2.2 – 2026-12-15
 
