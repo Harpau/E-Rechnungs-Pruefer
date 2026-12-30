@@ -17,6 +17,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import __version__
 from .analyzer import analyze_bytes
+from .api_docs import describe_endpoints
 from .api_models import AnalysisResponse
 from .component_versions import ANALYSIS_SCHEMA_VERSION, KOSIT_COMPONENT_VERSIONS
 from .desktop_security import (
@@ -38,6 +39,9 @@ from .xml_utils import InvoiceInputError
 
 APP_DIR = Path(__file__).resolve().parent
 EXAMPLES_DIR = APP_DIR / "examples"
+FILE_DESCRIPTION = "XML-Rechnung oder PDF mit eingebetteter XML-Rechnung."
+OFFICIAL_DESCRIPTION = "Offizielle KoSIT-Prüfung anfordern."
+SCOPE_DESCRIPTION = "Lesbarer Bericht oder vollständiger Bericht mit technischen XML-Daten."
 REPORT_RESPONSE_HEADERS = {
     "X-Einvoice-Analysis-Schema": {
         "description": "Version des maschinenlesbaren Analysevertrags.",
@@ -96,7 +100,8 @@ app = FastAPI(
     title="E-Rechnungs-Viewer & Prüfer",
     version=__version__,
     description="Lokale Darstellung und Prüfung strukturierter E-Rechnungen in CII und UBL.",
-    docs_url="/api/docs",
+    # The built-in page needs a public CDN; the route below serves a local one.
+    docs_url=None,
     redoc_url=None,
 )
 _desktop_port = os.getenv(DESKTOP_PORT_ENV)
@@ -327,7 +332,7 @@ async def index(request: Request):
     return response
 
 
-@app.get("/api/health")
+@app.get("/api/health", summary="Anwendungsversion und Bereitschaft der offiziellen KoSIT-Prüfung")
 async def health() -> dict[str, Any]:
     validator = KositValidator(settings)
     kosit_state = validator.configuration_state()
@@ -348,7 +353,29 @@ async def health() -> dict[str, Any]:
     }
 
 
-@app.get("/api/examples/{example_name}")
+@app.get("/api/docs", response_class=HTMLResponse, include_in_schema=False)
+async def api_docs(request: Request):
+    return templates.TemplateResponse(
+        request=request,
+        name="api_docs.html",
+        context={
+            "version": __version__,
+            "static_url_prefix": UI_STATIC_PREFIX,
+            "openapi_url": app.openapi_url,
+            "endpoints": describe_endpoints(app.openapi()),
+        },
+    )
+
+
+@app.get(
+    "/api/examples/{example_name}",
+    summary="Synthetische Beispielrechnung laden, Name: cii oder ubl",
+    response_class=Response,
+    responses={
+        200: {"description": "Beispielrechnung als XML.", "content": {"application/xml": {}}},
+        404: {"description": "Beispiel nicht gefunden."},
+    },
+)
 async def example(example_name: str):
     mapping = {
         "cii": EXAMPLES_DIR / "cii-rechnung-demo.xml",
@@ -362,12 +389,13 @@ async def example(example_name: str):
 
 @app.post(
     "/api/analyze",
+    summary="Rechnung analysieren und das Ergebnis als JSON (Schema 2) erhalten",
     response_model=AnalysisResponse,
     responses=ANALYSIS_BUSY_RESPONSE,
 )
 async def analyze(
-    file: UploadFile = File(...),
-    official: bool = Form(True),
+    file: UploadFile = File(..., description=FILE_DESCRIPTION),
+    official: bool = Form(True, description=OFFICIAL_DESCRIPTION),
 ) -> AnalysisResponse:
     try:
         data = await _read_upload(file)
@@ -383,8 +411,13 @@ async def analyze(
         await file.close()
 
 
-@app.post("/api/xml")
-async def export_xml(file: UploadFile = File(...)):
+@app.post(
+    "/api/xml",
+    summary="Rechnungs-XML unverändert ausgeben, auch aus einer PDF",
+    response_class=Response,
+    responses={200: {"description": "Bytegetreue Rechnungs-XML.", "content": {"application/xml": {}}}},
+)
+async def export_xml(file: UploadFile = File(..., description=FILE_DESCRIPTION)):
     try:
         data = await _read_upload(file)
         source = extract_source(
@@ -405,6 +438,7 @@ async def export_xml(file: UploadFile = File(...)):
 
 @app.post(
     "/api/report",
+    summary="Eigenständigen HTML-Bericht erzeugen",
     response_class=HTMLResponse,
     responses={
         200: {
@@ -416,9 +450,9 @@ async def export_xml(file: UploadFile = File(...)):
 )
 async def report(
     request: Request,
-    file: UploadFile = File(...),
-    official: bool = Form(True),
-    scope: ReportScope = Form("readable"),
+    file: UploadFile = File(..., description=FILE_DESCRIPTION),
+    official: bool = Form(True, description=OFFICIAL_DESCRIPTION),
+    scope: ReportScope = Form("readable", description=SCOPE_DESCRIPTION),
 ):
     try:
         data = await _read_upload(file)
@@ -451,6 +485,7 @@ async def report(
 
 @app.post(
     "/api/report/pdf",
+    summary="Eigenständigen PDF-Bericht erzeugen",
     response_class=Response,
     responses={
         200: {
@@ -462,9 +497,9 @@ async def report(
     },
 )
 async def pdf_report(
-    file: UploadFile = File(...),
-    official: bool = Form(True),
-    scope: ReportScope = Form("readable"),
+    file: UploadFile = File(..., description=FILE_DESCRIPTION),
+    official: bool = Form(True, description=OFFICIAL_DESCRIPTION),
+    scope: ReportScope = Form("readable", description=SCOPE_DESCRIPTION),
 ):
     try:
         data = await _read_upload(file)

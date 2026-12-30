@@ -266,7 +266,7 @@ Damit wird ein vorhandener Begründungstext nicht mehr durch die Anzeige der Bem
 
 ## API
 
-Interaktive Dokumentation: `http://127.0.0.1:8080/api/docs`
+Übersicht aller Endpunkte im Browser: `http://127.0.0.1:8080/api/docs`; maschinenlesbar unter `/openapi.json`
 
 | Methode | Endpunkt | Zweck |
 |---|---|---|
