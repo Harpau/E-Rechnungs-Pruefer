@@ -268,7 +268,7 @@ def test_windows_release_dependencies_are_exactly_pinned_and_hashed() -> None:
 
 
 def test_pypdf_runtime_and_windows_lock_require_patched_version() -> None:
-    minimum = Version("7.4.0")
+    minimum = Version("7.4.2")
     project = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     requirement_files = [
         Requirement(value) for value in project["project"]["dependencies"] if Requirement(value).name.lower() == "pypdf"
@@ -281,7 +281,7 @@ def test_pypdf_runtime_and_windows_lock_require_patched_version() -> None:
 
     assert len(requirement_files) == 2
     assert all(minimum in requirement.specifier for requirement in requirement_files)
-    assert all(Version("7.3.1") not in requirement.specifier for requirement in requirement_files)
+    assert all(Version("7.4.1") not in requirement.specifier for requirement in requirement_files)
     assert all(Version("6.21.4") not in requirement.specifier for requirement in requirement_files)
     assert all(Version("8.0.0") not in requirement.specifier for requirement in requirement_files)
 
@@ -293,7 +293,7 @@ def test_pypdf_runtime_and_windows_lock_require_patched_version() -> None:
     )
     assert match is not None
     assert Version(match.group("version")) >= minimum
-    assert match.group("digest") == "3a424a03c8eb7fee05a7224b74db97f117b2fadb1627bfdee0cf5b27561492e9"
+    assert match.group("digest") == "50c057d2928b337757944aff50d9da4f72666381f9f94f3684f490f1380bd3f7"
 
 
 def test_windows_desktop_package_covers_ui_revision_contract() -> None:

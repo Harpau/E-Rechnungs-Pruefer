@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import zlib
 from dataclasses import replace
 from hashlib import sha256
@@ -333,6 +334,49 @@ def test_pdf_with_cross_reference_stream_and_object_stream_is_supported(ubl_path
             "is_xml": True,
         }
     ]
+
+
+def _pdf_with_filtered_attachment(name: bytes, filters: bytes, encoded: bytes) -> bytes:
+    """Baut eine PDF mit einem Anhang, dessen Strom die angegebenen Filter trägt."""
+    file_specification, _ = _embedded_file_objects(name, b"", stream_number=6)
+    return _minimal_pdf(
+        b"<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles 4 0 R >> >>",
+        *_SYNTHETIC_PAGE_TREE,
+        b"<< /Names [(%b) 5 0 R] >>" % name,
+        file_specification,
+        b"<< /Type /EmbeddedFile /Filter %b /Length %d >>\nstream\n%b\nendstream" % (filters, len(encoded), encoded),
+    )
+
+
+@pytest.mark.parametrize("wrap_column", [0, 76], ids=["one-line", "wrapped"])
+def test_ascii85_attachment_is_extracted_byte_for_byte(wrap_column):
+    # pypdf dekodiert ASCII85 seit 7.4.1 in Blöcken von 65.535 Zeichen. Die Rechnung überschreitet mehrere
+    # Blockgrenzen und enthält Nullbytefolgen, die ASCII85 zu einem einzelnen "z" verkürzt; dadurch liegen die
+    # Fünfergruppen nicht mehr auf den Blockgrenzen. Die XML-Bytes müssen trotzdem unverändert bleiben.
+    payload = b"<synthetic-invoice>" + b"".join(b"%d\0\0\0\0\0\0\0" % number for number in range(30_000))
+    encoded = base64.a85encode(payload, wrapcol=wrap_column) + b"~>"
+    assert len(encoded) > 3 * 65_535
+    assert encoded.count(b"z") > 1_000
+
+    source = extract_source(
+        _pdf_with_filtered_attachment(b"factur-x.xml", b"/ASCII85Decode", encoded),
+        "ascii85.pdf",
+        "application/pdf",
+    )
+
+    assert source.xml_bytes == payload
+
+
+def test_ascii85_expansion_is_limited_while_decoding():
+    # GHSA-rv89-cpj4-746j: Ein "z" steht für vier Nullbytes, und FlateDecode verkleinert lange z-Folgen auf wenige
+    # Kilobyte. pypdf 7.4.0 dekodierte solche Anhänge ohne eigene Grenze, 7.4.1 erst ab 750 MB; seit 7.4.2 gelten
+    # 75 MB. Die Prüfung läuft ohne max_embedded_bytes, weil die Grenze der Anwendung erst nach dem Dekodieren greift.
+    encoded = zlib.compress(b"z" * 18_750_001 + b"~>")
+    pdf = _pdf_with_filtered_attachment(b"factur-x.xml", b"[/FlateDecode /ASCII85Decode]", encoded)
+    assert len(pdf) < 50_000
+
+    with pytest.raises(InvoiceInputError, match="Limit reached while decompressing"):
+        extract_source(pdf, "ascii85-grenze.pdf", "application/pdf")
 
 
 def test_same_named_candidates_with_different_content_are_rejected(pdf_bytes_factory):

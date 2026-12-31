@@ -4,6 +4,30 @@ Alle wesentlichen Änderungen werden in diesem Dokument festgehalten. Das Projek
 
 ## Unveröffentlicht
 
+### Sicherheitsaktualisierung: pypdf 7.4.2 (Quell-, Container- und Windows-Installationen)
+
+- pypdf ist von 7.4.0 auf 7.4.2 angehoben. Quell- und Containerinstallationen verlangen jetzt `pypdf>=7.4.2,<8`; der
+  Windows-Release-Lock legt pypdf 7.4.2 mit dem SHA-256 des auf PyPI veröffentlichten Wheels fest. Der Schutztest
+  schließt 7.4.1 aus, weil dort die neue Grenze für ASCII85 durch einen Tippfehler zehnmal zu hoch lag. Die übrigen
+  Einträge des Windows-Locks bleiben unverändert.
+- Behoben ist damit GHSA-rv89-cpj4-746j (mittel): Ein Anhang mit dem Filter `/ASCII85Decode` konnte beim Auslesen
+  übermäßig viel Arbeitsspeicher belegen. Der Fall liegt auf dem Lesepfad von `app/source.py`, und die
+  Größenbegrenzung der Anwendung greift erst nach dem Dekodieren. Nachgestellt mit einer synthetischen PDF von
+  0,07 MiB: rund 6,5 GiB zusätzlicher Speicher unter 7.4.0, rund 270 MiB unter 7.4.2. Rechnungsdaten fließen dabei
+  nicht ab.
+- **Noch offen** ist GHSA-rvrg-hgq3-7xhv (mittel), laut Hinweis behoben in pypdf 7.5.0. Diese Version war am
+  2026-12-31 noch nicht erschienen. Berichtigung zu 2.2.2: Dort heißt es, der Hinweis betreffe nur die Textextraktion
+  und sei mit 7.4.0 behoben. Das entsprach dem damaligen Stand (betroffen: Versionen vor 7.4.0). Das pypdf-Projekt hat
+  den Hinweis seither auf alle Versionen vor 7.5.0 erweitert; zu den genannten Korrekturen gehört jetzt eine für
+  Objektströme. pypdf entpackt Objektströme beim Auflösen von Seiten und Anhängen, also auf dem Lesepfad der
+  Anwendung, und behält ihren Inhalt bis zum Ende der Verarbeitung im Speicher. Das ist mit synthetischen PDFs auch
+  unter 7.4.2 nachgestellt. Der Hinweis wird deshalb nicht quittiert, und der wöchentliche Lauf von
+  `dependency-audit.yml` bleibt rot, bis pypdf auf eine korrigierte Version angehoben ist.
+- Zwei neue Regressionstests mit synthetischen PDFs: Eine ASCII85-kodierte Rechnungs-XML über mehrere Blockgrenzen des
+  neuen Dekoders bleibt bytegenau erhalten, und die Dekodiergrenze greift. Der zweite Test scheitert unter 7.4.0.
+- Aktualisierung im Quellbetrieb: Eine vorhandene `.venv` behält ihre pypdf-Version, bis die Abhängigkeiten dort
+  einmalig mit `python -m pip install -r requirements.txt` neu installiert werden.
+
 ### API-Übersicht
 
 - Die Seite `/api/docs` blieb im Browser leer: Sie lud Swagger UI von einem öffentlichen CDN, und die
