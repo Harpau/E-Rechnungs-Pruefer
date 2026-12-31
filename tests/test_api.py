@@ -93,6 +93,46 @@ def test_analysis_capacity_returns_retryable_503_without_queueing(cii_path, monk
     }
 
 
+def test_api_docs_page_lists_every_endpoint_without_external_resources():
+    response = client.get("/api/docs")
+
+    assert response.status_code == 200
+    assert "script-src 'self'" in response.headers["content-security-policy"]
+    page = html.fromstring(response.text)
+    assert page.xpath("//script") == []
+    # The browser blocks other hosts, so one external asset would leave the page incomplete again.
+    links = page.xpath("//@href | //@src")
+    assert links
+    assert all(link.startswith("/") and not link.startswith("//") for link in links)
+    stylesheet = page.xpath("string(//link[@rel='stylesheet']/@href)")
+    assert client.get(stylesheet).status_code == 200
+
+    paths = client.get("/openapi.json").json()["paths"]
+    expected = [f"{method.upper()} {path}" for path, item in paths.items() if path != "/" for method in item]
+    assert page.xpath("//article/h2/text()") == expected
+
+    report = page.xpath("//article[@aria-label='POST /api/report']")[0]
+    rows = [[cell.text_content() for cell in row] for row in report.xpath(".//tbody/tr")]
+    assert ["file", "Datei", "ja", "–", main_module.FILE_DESCRIPTION] in rows
+    assert ["official", "true oder false", "nein", "true", main_module.OFFICIAL_DESCRIPTION] in rows
+    assert ["scope", "readable | complete", "nein", "readable", main_module.SCOPE_DESCRIPTION] in rows
+    assert ["422", "application/json", "Die Eingabe konnte nicht verarbeitet werden."] in rows
+    assert any(row[0] == "X-Einvoice-Conformity-Status" and "rejected" in row[1] for row in rows)
+
+
+def test_openapi_documents_xml_responses_as_xml(cii_path):
+    paths = client.get("/openapi.json").json()["paths"]
+    exported = client.post("/api/xml", files={"file": (cii_path.name, cii_path.read_bytes(), "application/xml")})
+    example = client.get("/api/examples/cii")
+
+    for operation, response in (
+        (paths["/api/xml"]["post"], exported),
+        (paths["/api/examples/{example_name}"]["get"], example),
+    ):
+        assert response.content == cii_path.read_bytes()
+        assert list(operation["responses"]["200"]["content"]) == [response.headers["content-type"]]
+
+
 def test_openapi_documents_report_status_headers():
     response = client.get("/openapi.json")
 

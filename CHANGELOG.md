@@ -4,6 +4,16 @@ Alle wesentlichen Änderungen werden in diesem Dokument festgehalten. Das Projek
 
 ## Unveröffentlicht
 
+### API-Übersicht
+
+- Die Seite `/api/docs` blieb im Browser leer: Sie lud Swagger UI von einem öffentlichen CDN, und die
+  Content-Security-Policy der Anwendung blockiert solche Anfragen. Die Anwendung erzeugt die Seite jetzt selbst aus
+  ihrem OpenAPI-Schema, ohne JavaScript und ohne externe Anfragen. Sie zeigt für jeden Endpunkt Angaben, Antworten
+  und Antwortheader auf Deutsch. Ein Ausprobieren von Aufrufen direkt auf der Seite gibt es nicht. Die
+  Content-Security-Policy, die Endpunkte und ihre Antworten ändern sich nicht; `/openapi.json` enthält zusätzlich
+  deutsche Kurzbeschreibungen und nennt für `/api/xml` und `/api/examples/{example_name}` jetzt das tatsächliche
+  Antwortformat `application/xml` statt JSON.
+
 ### Abhängigkeitsprüfung
 
 - Neuer Abgleich der pypdf-Version mit den Sicherheitshinweisen des pypdf-Projekts:

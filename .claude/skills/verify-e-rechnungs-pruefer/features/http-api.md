@@ -33,11 +33,8 @@ Preconditions:
 - **HTML report.** Run `curl -fsS -D "$EVIDENCE/api-report.headers" -F "file=@tests/fixtures/xrechnung-3.0-ubl-invoice-br-de-6.xml" -o "$EVIDENCE/api-report.html" "$BASE/api/report"`, then `grep -qi "^x-einvoice-conformity-status: rejected" "$EVIDENCE/api-report.headers"`, `grep -qi "^x-einvoice-internal-status: clear" "$EVIDENCE/api-report.headers"` and `grep -qi "^x-einvoice-report-scope: readable" "$EVIDENCE/api-report.headers"`.
 - **PDF report.** Run `curl -fsS -D "$EVIDENCE/api-pdf.headers" -F "file=@app/examples/cii-rechnung-demo.xml" -F "scope=complete" -o "$EVIDENCE/api-pdf.pdf" "$BASE/api/report/pdf"`, then `grep -qi "^x-einvoice-report-scope: complete" "$EVIDENCE/api-pdf.headers"` and `.venv/bin/python -c 'import sys; from pypdf import PdfReader; r=PdfReader(sys.argv[1]); assert "CII-DEMO-1" in "".join(p.extract_text() for p in r.pages)' "$EVIDENCE/api-pdf.pdf"`. Open the PDF and look at it.
 - **Unusable file.** Run `test "$(curl -sS -o "$EVIDENCE/api-error.json" -w "%{http_code}" -F "file=@$INPUTS/view-only.pdf" "$BASE/api/analyze")" = 422`, then `grep -q '"type":"invoice_input_error"' "$EVIDENCE/api-error.json"`.
+- **Endpoint list.** Run `"$V" open /api/docs`, then `"$V" expect --text "POST /api/report/pdf"`, `"$V" expect --text "X-Einvoice-Conformity-Status" --css "article[aria-label='POST /api/report']"` and `"$V" shot api-docs`. Run `"$V" click --role link --name "Startseite"`, then `"$V" expect --text "Datei hier ablegen" --id drop-zone`.
 - **Nothing stored.** Run `"$V" leftovers`.
-
-`api-docs` is a known failure as of version 2.2.2:
-
-- **Endpoint list.** Run `"$V" open /api/docs`. Expected is a list of all endpoints. Actual is `FAILED: request outside the app: https://cdn.jsdelivr.net/…` and an empty page. Report it as failed, then run `"$V" open` to get back. See Gotchas.
 
 `api-token` needs its own run, started with `--api-token`:
 
@@ -50,7 +47,7 @@ A server without KoSIT needs `--no-kosit`: `POST /api/analyze` without `official
 
 ## Gotchas
 
-- `/api/docs` answers 200, but the page stays blank. It loads its script and styles from a public CDN, and the app's own Content-Security-Policy blocks that. A status check with `curl` hides the problem. Remove this entry when the page works without external requests.
+- A status check of `/api/docs` proves nothing: up to version 2.2.2 it answered 200 and stayed blank. Open it in the browser, where the helper also fails on any request to another host.
 - `official` defaults to `true`. Without KoSIT send `official=false`, otherwise the processing is reported as incomplete.
 - `-f` makes `curl` fail on 4xx, which hides the body. Leave it out when the error answer is what you want to prove.
 - In a git worktree there is no `.venv`. Use the Python of the main checkout for the PDF check.

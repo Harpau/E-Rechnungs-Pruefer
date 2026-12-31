@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>API-Übersicht · E-Rechnungs-Viewer &amp; Prüfer</title>
+  <link rel="stylesheet" href="{{ static_url_prefix }}/styles.css">
+  <style>
+    main { padding: 24px 0 48px; }
+    .endpoint { margin-top: 24px; }
+    .endpoint h2 { font-family: ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+    .endpoint h3 { margin: 24px 0 8px; }
+    .endpoint code { overflow-wrap: anywhere; }
+    .endpoint .data-table { min-width: 640px; }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="/" aria-label="Startseite">
+      <span class="brand-mark" aria-hidden="true">E</span>
+      <span><strong>E‑Rechnungs‑Viewer</strong><small>Darstellen · Rechnen · Prüfen</small></span>
+    </a>
+    <div class="header-meta"><span class="privacy-pill">Lokale Verarbeitung</span><span>Version {{ version }}</span></div>
+  </header>
+
+  <main>
+    <h1>API-Übersicht</h1>
+    <p>Alle Endpunkte dieser lokalen Anwendung. Dateien werden als Formular (<code>multipart/form-data</code>) gesendet.</p>
+    <p>Ist ein API-Token eingerichtet, benötigt jeder Aufruf außer <code>/api/health</code> den Header <code>Authorization: Bearer …</code>.</p>
+    <p>Maschinenlesbare Beschreibung: <a href="{{ openapi_url }}">{{ openapi_url }}</a></p>
+
+    {% for endpoint in endpoints %}
+    <article class="content-card wide-card endpoint" aria-label="{{ endpoint.method }} {{ endpoint.path }}">
+      <h2>{{ endpoint.method }} {{ endpoint.path }}</h2>
+      <p>{{ endpoint.summary }}</p>
+      {% if endpoint.fields %}
+      <h3>Angaben</h3>
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead><tr><th>Name</th><th>Werte</th><th>Pflicht</th><th>Vorgabe</th><th>Bedeutung</th></tr></thead>
+          <tbody>
+            {% for field in endpoint.fields %}
+            <tr><td><code>{{ field.name }}</code></td><td>{{ field["values"] }}</td><td>{{ 'ja' if field.required else 'nein' }}</td><td>{{ field.default }}</td><td>{{ field.description }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% endif %}
+      <h3>Antworten</h3>
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead><tr><th>Status</th><th>Format</th><th>Bedeutung</th></tr></thead>
+          <tbody>
+            {% for response in endpoint.responses %}
+            <tr><td>{{ response.status }}</td><td>{{ response.media_types }}</td><td>{{ response.description }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% for response in endpoint.responses if response.headers %}
+      <h3>Antwortheader bei Status {{ response.status }}</h3>
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead><tr><th>Header</th><th>Werte</th><th>Bedeutung</th></tr></thead>
+          <tbody>
+            {% for header in response.headers %}
+            <tr><td><code>{{ header.name }}</code></td><td>{{ header["values"] }}</td><td>{{ header.description }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% endfor %}
+    </article>
+    {% endfor %}
+  </main>
+</body>
+</html>
